@@ -133,6 +133,12 @@ class Objective(BaseObjective):
         device="cpu",
         gpu_name=None,
         vram_available_mb=None,
+        fit_offload_tf_col=None,
+        fit_offload_tf_row=None,
+        fit_offload_tf_icl=None,
+        predict_offload_tf_col=None,
+        predict_offload_tf_row=None,
+        predict_offload_tf_icl=None,
         fit_nb_batches_tf_col=None,
         fit_nb_batches_tf_row=None,
         fit_nb_batches_tf_icl=None,
@@ -168,6 +174,16 @@ class Objective(BaseObjective):
             "gpu_name": gpu_name,
             "device": device,
             "vram_available_mb": vram_available_mb,
+            # Resolved offload placement per transformer stage and phase
+            # (``gpu``/``cpu``/``disk``); the requested policy is the solver
+            # parameter ``offload_mode``. Stored by benchopt as
+            # ``objective_<key>``, e.g. ``objective_fit_offload_tf_col``.
+            "fit_offload_tf_col": fit_offload_tf_col,
+            "fit_offload_tf_row": fit_offload_tf_row,
+            "fit_offload_tf_icl": fit_offload_tf_icl,
+            "predict_offload_tf_col": predict_offload_tf_col,
+            "predict_offload_tf_row": predict_offload_tf_row,
+            "predict_offload_tf_icl": predict_offload_tf_icl,
             "fit_nb_batches_tf_col": fit_nb_batches_tf_col,
             "fit_nb_batches_tf_row": fit_nb_batches_tf_row,
             "fit_nb_batches_tf_icl": fit_nb_batches_tf_icl,

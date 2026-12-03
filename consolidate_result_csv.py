@@ -67,6 +67,15 @@ NB_ESTIMATORS = "Nb estimators"
 BATCH_SIZE = "Batch size"
 KV_CACHE = "KV cache"
 OFFLOAD_MODE = "Offload mode"
+# The *resolved* placement TabICL chose for each stage of each phase, read from
+# its decision log; see the offload observation paragraph in
+# ``benchmark_utils/base_solver.py``.
+OFFLOAD_FIT_TF_COL = "Offload fit tf_col"
+OFFLOAD_FIT_TF_ROW = "Offload fit tf_row"
+OFFLOAD_FIT_TF_ICL = "Offload fit tf_icl"
+OFFLOAD_PREDICT_TF_COL = "Offload predict tf_col"
+OFFLOAD_PREDICT_TF_ROW = "Offload predict tf_row"
+OFFLOAD_PREDICT_TF_ICL = "Offload predict tf_icl"
 VRAM_AVAILABLE = "Available Device Memory (MiB)"
 NB_JOBS = "Nb jobs"
 DEVICE = "Device"
@@ -131,6 +140,12 @@ PARQUET_TABLE_DISPLAY_MAPPING = {
     "p_solver_batch_size": BATCH_SIZE,
     "p_solver_kv_cache": KV_CACHE,
     "p_solver_offload_mode": OFFLOAD_MODE,
+    "objective_fit_offload_tf_col": OFFLOAD_FIT_TF_COL,
+    "objective_fit_offload_tf_row": OFFLOAD_FIT_TF_ROW,
+    "objective_fit_offload_tf_icl": OFFLOAD_FIT_TF_ICL,
+    "objective_predict_offload_tf_col": OFFLOAD_PREDICT_TF_COL,
+    "objective_predict_offload_tf_row": OFFLOAD_PREDICT_TF_ROW,
+    "objective_predict_offload_tf_icl": OFFLOAD_PREDICT_TF_ICL,
     "p_solver_available_memory": VRAM_AVAILABLE,
     "p_solver_n_jobs": NB_JOBS,
     "p_solver_device": DEVICE,
@@ -238,6 +253,19 @@ SOLVER_PARAM_COLUMNS = [
     USE_AMP,
 ]
 
+# Resolved offload placement per transformer stage and phase. Like
+# OBSERVATION_COLUMNS these are per-run observations: absent from
+# SOLVER_PARAM_COLUMNS (grouping and dedup keys) and from
+# NUMERIC_METRIC_COLUMNS (averaging).
+OFFLOAD_COLUMNS = [
+    OFFLOAD_FIT_TF_COL,
+    OFFLOAD_FIT_TF_ROW,
+    OFFLOAD_FIT_TF_ICL,
+    OFFLOAD_PREDICT_TF_COL,
+    OFFLOAD_PREDICT_TF_ROW,
+    OFFLOAD_PREDICT_TF_ICL,
+]
+
 # Provenance columns (part of the dedup key).
 PROVENANCE_COLUMNS = [
     GPU_NAME,
@@ -260,13 +288,15 @@ PROVENANCE_COLUMNS = [
 # Shared by the CSV and the sheet: a plain concatenation of the top-level
 # lists below. The left frame (frozen in the sheet) is the workload identity;
 # the right frame starts with the headline metrics, then the solver parameters
-# (device and memory budget first), the batch counts and provenance.
+# (device and memory budget first), the per-stage offload observations, the
+# batch counts and provenance.
 LEFT_FRAME_COLUMNS = [BENCHMARK_ID_NAME] + BENCHMARK_DEFINING_COLUMNS
 
 TABLE_DISPLAY_ORDER = (
     LEFT_FRAME_COLUMNS
     + PRIMARY_METRIC_COLUMNS
     + SOLVER_PARAM_COLUMNS
+    + OFFLOAD_COLUMNS
     + OBSERVATION_COLUMNS
     + PROVENANCE_COLUMNS
     + SANITY_METRIC_COLUMNS
