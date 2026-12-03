@@ -39,11 +39,10 @@ by ``Offload decision: mode=<GPU|CPU|DISK> (reason=...)``, so each decision is
 attributed to the stage named on the line above it and stored as
 ``{fit,predict}_offload_{tf_col,tf_row,tf_icl}``, reported as
 ``objective_<key>``. The value is the placement TabICL resolved for that
-stage: ``gpu`` when its outputs stayed on the accelerator, ``cpu`` when they
-were kept in host memory because they did not fit on the accelerator, ``disk``
-when they spilled to disk. Read them next to the solver's ``offload_mode``
-parameter, which is the requested policy. They are per-run observations, never
-averaged.
+stage: ``gpu`` when its outputs were kept on the accelerator, ``cpu`` when
+they were kept in host memory, ``disk`` when they were written to the disk
+offload directory. Read them next to the solver's ``offload_mode`` parameter,
+which is the requested policy. They are per-run observations, never averaged.
 
 A stage that logs no decision keeps ``None`` in its own column. A phase whose
 log carries no decision line at all leaves all three of its columns ``None``

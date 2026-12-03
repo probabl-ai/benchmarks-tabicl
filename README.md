@@ -224,9 +224,9 @@ final = (
   stage and phase, read from TabICL's verbose decision log. TabICL prints
   `Offload decision: mode=...` on the line below the stage's batch-size
   estimate, and each decision is attributed to the stage named there. A stage
-  records `gpu` when its outputs stayed on the accelerator, `cpu` when they
-  were kept in host memory because they did not fit on the accelerator, and
-  `disk` when they spilled to disk. A stage that logs no decision keeps an
+  records `gpu` when its outputs were kept on the accelerator, `cpu` when they
+  were kept in host memory, and `disk` when they were written to the disk
+  offload directory. A stage that logs no decision keeps an
   empty cell, as with `Offload predict tf_icl` in hierarchical classification,
   where the ICL head runs without auto-batching. A phase that logs no decision
   at all leaves its three cells empty and emits a `RuntimeWarning` naming the
