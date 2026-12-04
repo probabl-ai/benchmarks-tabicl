@@ -187,7 +187,7 @@ final = (
   | `n_estimators` | `1, 2, 4, 8` | ensemble size |
   | `batch_size` | `8` | default; extend to sweep |
   | `kv_cache` | `False, True` | cache built during `fit` |
-  | `offload_mode` | `auto, gpu, cpu, disk` | `disk` uses the objective's `scratch_dir` |
+  | `offload_mode` | `auto, gpu, cpu, disk` | requested policy; `disk` uses the objective's `scratch_dir`. The placement TabICL resolved is recorded in the `Offload fit …` / `Offload predict …` result columns (see below) |
   | `available_memory` | `None` | simulated free VRAM, in MB: allocates a random-float reserve until only that much is left free, then runs. Above the measured free VRAM is an error. `cuda` only; other devices are skipped when it is set |
   | `n_jobs` | `-1` | use all CPU cores |
   | `device` | `cpu, cuda, mps, xpu` | explicit; runs for unavailable devices are skipped |
@@ -218,6 +218,21 @@ final = (
   Full grid = 4 × 2 × 4 = 32 configs per dataset; restrict with `-s` for
   faster iteration. For disk offload, pass `scratch_dir=/path/to/dir` via the
   objective (e.g. `-o "TabICL inference[scratch_dir=/scratch]"`).
+
+  Results also carry six observations of the *resolved* offload placement,
+  `Offload fit tf_col` through `Offload predict tf_icl`: one per transformer
+  stage and phase, read from TabICL's verbose decision log. TabICL prints
+  `Offload decision: mode=...` on the line below the stage's batch-size
+  estimate, and each decision is attributed to the stage named there. A stage
+  records `gpu` when its outputs were kept on the accelerator, `cpu` when they
+  were kept in host memory, and `disk` when they were written to the disk
+  offload directory. A stage that logs no decision keeps an
+  empty cell, as with `Offload predict tf_icl` in hierarchical classification,
+  where the ICL head runs without auto-batching. A phase that logs no decision
+  at all leaves its three cells empty and emits a `RuntimeWarning` naming the
+  phase; a `kv_cache=False` fit runs no transformer and stays empty without a
+  warning. The six columns are per-run observations, never averaged across
+  repetitions.
 
 - **Datasets**: `Simulated` with a default grid
   `(1000, 20)`, `(5000, 50)`, `(10000, 100)`, `(50000, 100)` ×

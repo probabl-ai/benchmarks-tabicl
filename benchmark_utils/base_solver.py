@@ -33,6 +33,23 @@ tf_row,tf_icl}`` and reported as objective metrics. A stage that does not run
 (every stage of the fit when ``kv_cache=False``; ``tf_icl`` of the fit when
 ``kv_cache='repr'``, which caches row representations instead) stays ``None``.
 
+The same logs carry TabICL's *resolved* offload decision for each stage it
+auto-batches. TabICL prints ``estimated batch size for <stage>: ...`` followed
+by ``Offload decision: mode=<GPU|CPU|DISK> (reason=...)``, so each decision is
+attributed to the stage named on the line above it and stored as
+``{fit,predict}_offload_{tf_col,tf_row,tf_icl}``, reported as
+``objective_<key>``. The value is the placement TabICL resolved for that
+stage: ``gpu`` when its outputs were kept on the accelerator, ``cpu`` when
+they were kept in host memory, ``disk`` when they were written to the disk
+offload directory. Read them next to the solver's ``offload_mode`` parameter,
+which is the requested policy. They are per-run observations, never averaged.
+
+A stage that logs no decision keeps ``None`` in its own column. A phase whose
+log carries no decision line at all leaves all three of its columns ``None``
+and emits a ``RuntimeWarning`` naming the phase. A mode token outside
+``gpu``/``cpu``/``disk`` is recorded as logged and emits a ``RuntimeWarning``.
+A fit with ``kv_cache=False`` runs no transformer and records nothing.
+
 Simulated memory budget
 -----------------------
 ``run`` starts by cleaning the device, then -- on an accelerator -- reads the
@@ -60,6 +77,7 @@ import re
 import shutil
 import tempfile
 import time
+import warnings
 from pathlib import Path
 
 import tabicl
@@ -80,6 +98,18 @@ from benchmark_utils.memory_tracking import (
 
 # Verified once at import; the same default applies to both estimators.
 _DEFAULT_BATCH_SIZE = check_default_batch_size(tabicl.TabICLClassifier)
+
+# ``InferenceManager`` prints a stage's batch-size estimate directly above the
+# offload decision it resolves, which is how each decision is attributed to a
+# stage.
+_ESTIMATED_BATCH_SIZE_RE = re.compile(r"estimated batch size for (\w+):")
+_OFFLOAD_DECISION_RE = re.compile(r"Offload decision: mode=(\w+)")
+
+# The placements TabICL logs, as the lowercase names of its offload modes.
+_KNOWN_OFFLOAD_MODES = frozenset({"gpu", "cpu", "disk"})
+
+# Transformer stages that auto-batch and log an offload decision.
+_OFFLOAD_STAGES = ("tf_col", "tf_row", "tf_icl")
 
 
 class BaseTabICLSolver(BaseSolver):
@@ -391,6 +421,68 @@ class BaseTabICLSolver(BaseSolver):
             totals = re.findall(rf"Processing {stage}:.*?(\d+)/(\d+) \[", output)
             self.observations[key] = int(totals[-1][1]) if totals else 1
 
+    def _record_offload(self, phase, output):
+        """Record the offload placement TabICL resolved for each stage of a phase.
+
+        ``InferenceManager`` weighs a stage's estimated output size against the
+        free accelerator, host and disk memory and prints its answer in two
+        lines: ``estimated batch size for <stage>: ...`` and, directly below it,
+        ``Offload decision: mode=<GPU|CPU|DISK> (reason=...)``. The mode is the
+        placement TabICL resolved for that stage; the solver's ``offload_mode``
+        parameter is the policy it was asked for.
+
+        The phase log is walked line by line, and each decision is written to
+        the column of the stage named by the closest preceding batch-size line,
+        as ``{phase}_offload_{stage}``. Stages that resolve differently keep
+        their own values, and a stage that logs no decision keeps ``None`` in
+        its column; ``kv_cache='repr'`` leaves ``fit_offload_tf_icl`` empty
+        that way, and hierarchical classification leaves ``predict_offload_tf_icl``
+        empty because the ICL head runs without auto-batching.
+
+        A phase whose log carries no decision line at all leaves its three
+        columns ``None`` and emits one ``RuntimeWarning`` naming the phase. A
+        mode token outside ``gpu``/``cpu``/``disk`` is recorded as logged and
+        emits a ``RuntimeWarning``. A fit with ``kv_cache=False`` runs no
+        transformer, returns before parsing and stays silent.
+        """
+        if phase == "fit" and not self.kv_cache:
+            return
+
+        stage = None
+        recorded = False
+        warned_modes = set()
+        for line in output.splitlines():
+            batch_size_match = _ESTIMATED_BATCH_SIZE_RE.search(line)
+            if batch_size_match is not None:
+                stage = batch_size_match.group(1).lower()
+                continue
+
+            decision_match = _OFFLOAD_DECISION_RE.search(line)
+            if decision_match is None or stage not in _OFFLOAD_STAGES:
+                continue
+
+            mode = decision_match.group(1).lower()
+            key = f"{phase}_offload_{stage}"
+            self.observations[key] = mode
+            recorded = True
+            if mode not in _KNOWN_OFFLOAD_MODES and mode not in warned_modes:
+                warned_modes.add(mode)
+                warnings.warn(
+                    f"The {phase} log records the offload mode {mode!r} for "
+                    f"{stage}, outside gpu/cpu/disk; it is kept as logged in "
+                    f"{key}.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+
+        if not recorded:
+            warnings.warn(
+                f"No 'Offload decision' line in the {phase} log: every "
+                f"{phase}_offload_* column stays empty.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
     # --- timed run --------------------------------------------------------
 
     def run(self, stop_val):
@@ -423,12 +515,14 @@ class BaseTabICLSolver(BaseSolver):
 
         self.estimator = self._build_estimator()
 
-        # Batches processed by each transformer stage, over fit and predict.
-        # Stages that do not run keep their None default.
+        # Batches processed and resolved offload placement, per transformer
+        # stage and phase. Stages that log nothing keep their None default;
+        # both sets are filled from the captured logs below.
         self.observations = {
-            f"{phase}_nb_batches_{stage}": None
+            f"{phase}_{kind}_{stage}": None
             for phase in ("fit", "predict")
-            for stage in ("tf_col", "tf_row", "tf_icl")
+            for kind in ("nb_batches", "offload")
+            for stage in _OFFLOAD_STAGES
         }
 
         # Fit window: tracker covers the fit (incl. kv_cache build) only.
@@ -442,7 +536,10 @@ class BaseTabICLSolver(BaseSolver):
             self.estimator.fit(self.X_train, self.y_train)
         t1 = time.perf_counter()
         self.resources_fit = self._tracker_fit.stop()
-        self._record_nb_batches("fit", stdout.getvalue() + stderr.getvalue())
+        # One string per phase, shared by both parsers (no re-reading).
+        fit_log = stdout.getvalue() + stderr.getvalue()
+        self._record_nb_batches("fit", fit_log)
+        self._record_offload("fit", fit_log)
 
         # Predict window: fresh tracker, baseline is the post-fit state so
         # the peak reflects only the incremental predict allocations.
@@ -453,7 +550,9 @@ class BaseTabICLSolver(BaseSolver):
             self.y_pred, self.y_score, self.y_encoder = self._predict(self.X_test)
         t2 = time.perf_counter()
         self.resources_predict = self._tracker_predict.stop()
-        self._record_nb_batches("predict", stdout.getvalue() + stderr.getvalue())
+        predict_log = stdout.getvalue() + stderr.getvalue()
+        self._record_nb_batches("predict", predict_log)
+        self._record_offload("predict", predict_log)
 
         self.fit_time = t1 - t0
         self.predict_time = t2 - t1
