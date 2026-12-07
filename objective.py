@@ -18,10 +18,11 @@ RAM, CUDA version, package versions) in every result parquet. The
 ``gpu_name``/``device`` columns captured here complement that with the
 accelerator actually selected by TabICL, which benchopt does not record.
 
-``vram_available_mb`` is the driver-reported free VRAM measured at the start of
-the solver's run, after the cleanup and before any checkpoint is loaded. It is
-recorded for reference (and to check what a simulated ``available_memory``
-budget was measured against) but is not part of the consolidated CSV.
+Two per-run observations describe the setup that actually produced a row.
+``offload`` is the offload policy the successful solver attempt ran with,
+which differs from the requested solver parameter when an out-of-memory retry
+switched it to ``"cpu"``; ``oom_retried`` is whether that retry happened.
+Neither is averaged across repetitions.
 """
 
 import warnings
@@ -132,7 +133,8 @@ class Objective(BaseObjective):
         disk_offload_dir=None,
         device="cpu",
         gpu_name=None,
-        vram_available_mb=None,
+        offload=None,
+        oom_retried=False,
         fit_offload_tf_col=None,
         fit_offload_tf_row=None,
         fit_offload_tf_icl=None,
@@ -173,7 +175,12 @@ class Objective(BaseObjective):
             "disk_offload_dir": disk_offload_dir,
             "gpu_name": gpu_name,
             "device": device,
-            "vram_available_mb": vram_available_mb,
+            # The offload policy the successful attempt ran with, and whether
+            # an out-of-memory retry switched it. Stored by benchopt as
+            # ``objective_offload`` / ``objective_oom_retried``, next to the
+            # requested policy in ``p_solver_offload_mode``.
+            "offload": offload,
+            "oom_retried": oom_retried,
             # Resolved offload placement per transformer stage and phase
             # (``gpu``/``cpu``/``disk``); the requested policy is the solver
             # parameter ``offload_mode``. Stored by benchopt as

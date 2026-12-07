@@ -186,9 +186,8 @@ final = (
   | --- | --- | --- |
   | `n_estimators` | `1, 2, 4, 8` | ensemble size |
   | `batch_size` | `8` | default; extend to sweep |
-  | `kv_cache` | `False, True` | cache built during `fit` |
-  | `offload_mode` | `auto, gpu, cpu, disk` | requested policy; `disk` uses the objective's `scratch_dir`. The placement TabICL resolved is recorded in the `Offload fit …` / `Offload predict …` result columns (see below) |
-  | `available_memory` | `None` | simulated free VRAM, in MB: allocates a random-float reserve until only that much is left free, then runs. Above the measured free VRAM is an error. `cuda` only; other devices are skipped when it is set |
+  | `kv_cache` | `False, 'repr', True` | cache built during `fit` (`'repr'` caches row representations) |
+  | `offload_mode` | `None` | requested policy: `None`, `gpu`, `cpu`, `cpu-nopin` or `disk`; the grid runs `None` (no offloading). `disk` uses the objective's `scratch_dir`. The policy that actually ran is recorded in the `Offload used` column, the placement TabICL resolved in the `Offload fit …` / `Offload predict …` columns (see below) |
   | `n_jobs` | `-1` | use all CPU cores |
   | `device` | `cpu, cuda, mps, xpu` | explicit; runs for unavailable devices are skipped |
 
@@ -215,7 +214,7 @@ final = (
   `vram_peak_predict_mb`, `vram_peak_fit_mb`, `vram_peak_predict_mb`) let the
   fit and predict memory costs be plotted independently.
 
-  Full grid = 4 × 2 × 4 = 32 configs per dataset; restrict with `-s` for
+  Full grid = 4 × 3 × 1 = 12 configs per dataset; restrict with `-s` for
   faster iteration. For disk offload, pass `scratch_dir=/path/to/dir` via the
   objective (e.g. `-o "TabICL inference[scratch_dir=/scratch]"`).
 
@@ -233,6 +232,17 @@ final = (
   phase; a `kv_cache=False` fit runs no transformer and stays empty without a
   warning. The six columns are per-run observations, never averaged across
   repetitions.
+
+  **Out-of-memory retry.** On an accelerator, an attempt that raises
+  `torch.OutOfMemoryError` is discarded: the estimator is dropped, the device
+  cache is emptied, and the whole `fit` + `predict` block runs once more with
+  `offload_mode="cpu"`. The row reports the timing and memory of the attempt
+  that completed, so the failed attempt's cost is absent from the numbers.
+  `Offload used` records the policy of that successful attempt (`cpu` after a
+  retry, `None` on the default grid) and `OOM retried` whether the retry
+  happened; neither is averaged across repetitions. A second out-of-memory
+  error, an exception of another type, a run on `device="cpu"` and a policy
+  already set to `"cpu"` all fail the cell without a retry.
 
 - **Datasets**: `Simulated` with a default grid
   `(1000, 20)`, `(5000, 50)`, `(10000, 100)`, `(50000, 100)` ×
