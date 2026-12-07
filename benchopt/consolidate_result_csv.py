@@ -66,7 +66,11 @@ R2 = "R2"
 NB_ESTIMATORS = "Nb estimators"
 BATCH_SIZE = "Batch size"
 KV_CACHE = "KV cache"
-OFFLOAD_MODE = "Offload mode"
+# The offload policy the successful attempt ran with (``objective_offload``),
+# and whether an out-of-memory retry switched it: per-run observations, see
+# ``_run`` in ``benchmark_utils/base_solver.py``.
+OFFLOAD_USED = "Offload used"
+OOM_RETRIED = "OOM retried"
 # The *resolved* placement TabICL chose for each stage of each phase, read from
 # its decision log; see the offload observation paragraph in
 # ``benchmark_utils/base_solver.py``.
@@ -76,7 +80,6 @@ OFFLOAD_FIT_TF_ICL = "Offload fit tf_icl"
 OFFLOAD_PREDICT_TF_COL = "Offload predict tf_col"
 OFFLOAD_PREDICT_TF_ROW = "Offload predict tf_row"
 OFFLOAD_PREDICT_TF_ICL = "Offload predict tf_icl"
-VRAM_AVAILABLE = "Available Device Memory (MiB)"
 NB_JOBS = "Nb jobs"
 DEVICE = "Device"
 USE_AMP = "Use AMP"
@@ -97,9 +100,7 @@ SCIPY_VERSION = "Scipy version"
 RUN_DATE = "Run date"
 
 # The parquet stores peaks in MiB (bytes / 1024**2). The table shows decimal
-# GB (1 GB = 10**9 bytes), so one MiB is 1024**2 / 10**9 GB. The simulated
-# budget is left in MiB: it is a user-supplied setting and must keep its round
-# values (450, 900, 12000, ...).
+# GB (1 GB = 10**9 bytes), so one MiB is 1024**2 / 10**9 GB.
 MIB_TO_GB = 1024**2 / 1e9
 MIB_TO_GB_COLUMNS = [
     RAM_PEAK,
@@ -139,17 +140,17 @@ PARQUET_TABLE_DISPLAY_MAPPING = {
     "p_solver_n_estimators": NB_ESTIMATORS,
     "p_solver_batch_size": BATCH_SIZE,
     "p_solver_kv_cache": KV_CACHE,
-    "p_solver_offload_mode": OFFLOAD_MODE,
     "objective_fit_offload_tf_col": OFFLOAD_FIT_TF_COL,
     "objective_fit_offload_tf_row": OFFLOAD_FIT_TF_ROW,
     "objective_fit_offload_tf_icl": OFFLOAD_FIT_TF_ICL,
     "objective_predict_offload_tf_col": OFFLOAD_PREDICT_TF_COL,
     "objective_predict_offload_tf_row": OFFLOAD_PREDICT_TF_ROW,
     "objective_predict_offload_tf_icl": OFFLOAD_PREDICT_TF_ICL,
-    "p_solver_available_memory": VRAM_AVAILABLE,
     "p_solver_n_jobs": NB_JOBS,
     "p_solver_device": DEVICE,
     "p_solver_use_amp": USE_AMP,
+    "objective_offload": OFFLOAD_USED,
+    "objective_oom_retried": OOM_RETRIED,
     "objective_gpu_name": GPU_NAME,
     "objective_torch_version": TORCH_VERSION,
     "objective_tabicl_version": TABICL_VERSION,
@@ -245,12 +246,19 @@ NUMERIC_METRIC_COLUMNS = PRIMARY_METRIC_COLUMNS + SANITY_METRIC_COLUMNS
 # dedup).
 SOLVER_PARAM_COLUMNS = [
     DEVICE,
-    VRAM_AVAILABLE,
     KV_CACHE,
-    OFFLOAD_MODE,
     BATCH_SIZE,
     NB_JOBS,
     USE_AMP,
+]
+
+# The offload policy the successful attempt ran with, and whether an
+# out-of-memory retry switched it. They describe a single run, not the config,
+# so they are grouping-neutral: a repetition that retried must still average
+# with one that did not, and neither flag is ever averaged.
+EFFECTIVE_OFFLOAD_COLUMNS = [
+    OFFLOAD_USED,
+    OOM_RETRIED,
 ]
 
 # Resolved offload placement per transformer stage and phase. Like
@@ -288,14 +296,15 @@ PROVENANCE_COLUMNS = [
 # Shared by the CSV and the sheet: a plain concatenation of the top-level
 # lists below. The left frame (frozen in the sheet) is the workload identity;
 # the right frame starts with the headline metrics, then the solver parameters
-# (device and memory budget first), the per-stage offload observations, the
-# batch counts and provenance.
+# (device first), the offload policy that actually ran, the per-stage offload
+# observations, the batch counts and provenance.
 LEFT_FRAME_COLUMNS = [BENCHMARK_ID_NAME] + BENCHMARK_DEFINING_COLUMNS
 
 TABLE_DISPLAY_ORDER = (
     LEFT_FRAME_COLUMNS
     + PRIMARY_METRIC_COLUMNS
     + SOLVER_PARAM_COLUMNS
+    + EFFECTIVE_OFFLOAD_COLUMNS
     + OFFLOAD_COLUMNS
     + OBSERVATION_COLUMNS
     + PROVENANCE_COLUMNS
@@ -319,7 +328,6 @@ ROW_SORT_ORDER = [
     (FIT_TIME, True),
     (BATCH_SIZE, True),
     (KV_CACHE, True),
-    (OFFLOAD_MODE, True),
     (DEVICE, True),
     (USE_AMP, True),
     (GPU_NAME, True),
@@ -483,8 +491,8 @@ def _df_to_csv(df, target):
 # --- spreadsheet view -------------------------------------------------------
 #
 # The sheet is read and filtered by hand: peaks are already in decimal GB
-# (converted at load), the budget stays in MiB, every number carries three
-# significant digits, and the ± std is shown only above 10% of the mean.
+# (converted at load), every number carries three significant digits, and the
+# ± std is shown only above 10% of the mean.
 
 # Display precision: three significant digits, and a ± only when the std
 # exceeds 10% of the mean.
@@ -546,7 +554,7 @@ def _gspread_view(df):
     """
     out = df.copy()
 
-    for col in [*PRIMARY_METRIC_COLUMNS, *SANITY_METRIC_COLUMNS, VRAM_AVAILABLE]:
+    for col in [*PRIMARY_METRIC_COLUMNS, *SANITY_METRIC_COLUMNS]:
         if col in out.columns:
             out[col] = out[col].map(_reformat_metric)
 

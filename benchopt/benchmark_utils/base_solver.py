@@ -43,6 +43,8 @@ stage: ``gpu`` when its outputs were kept on the accelerator, ``cpu`` when
 they were kept in host memory, ``disk`` when they were written to the disk
 offload directory. Read them next to the solver's ``offload_mode`` parameter,
 which is the requested policy. They are per-run observations, never averaged.
+The ``offload`` result key records the policy the successful attempt actually
+ran with, i.e. ``cpu`` when an out-of-memory retry switched it.
 
 A stage that logs no decision keeps ``None`` in its own column. A phase whose
 log carries no decision line at all leaves all three of its columns ``None``
@@ -50,24 +52,23 @@ and emits a ``RuntimeWarning`` naming the phase. A mode token outside
 ``gpu``/``cpu``/``disk`` is recorded as logged and emits a ``RuntimeWarning``.
 A fit with ``kv_cache=False`` runs no transformer and records nothing.
 
-Simulated memory budget
------------------------
-``run`` starts by cleaning the device, then -- on an accelerator -- reads the
-driver-reported free VRAM and records it as ``vram_available_mb``. That is the
-budget the run really starts from, before any checkpoint is loaded.
+Out-of-memory retry
+-------------------
+``run`` cleans the device, then runs one attempt covering both ``fit`` and
+``predict`` with the configured ``offload_mode``. On an accelerator, a
+``torch.OutOfMemoryError`` raised by that attempt earns exactly one retry: the
+estimator is dropped, the collector and the accelerator cache are run, the
+estimator is rebuilt from scratch, and the whole attempt runs again with
+``offload_mode="cpu"``. Nothing else is retried. A second OOM propagates and
+the cell fails, as does any non-OOM exception, an OOM on ``device="cpu"``
+(where there is nothing to fall back to) and an OOM on a run whose policy is
+already ``"cpu"`` (where a second identical attempt cannot succeed).
 
-The ``available_memory`` parameter (MB) turns this into a controlled
-experiment: when set, the solver allocates a random float32 tensor sized to
-leave only ``available_memory`` MB free on the device, then runs the benchmark
-as usual. This emulates a smaller GPU on a large one, which is what makes the
-estimator's auto-batching policy (and the time it costs) observable without
-touching the hardware. It is CUDA-only: combinations with any other device are
-skipped. The reserve is dropped at the start of the next ``run``, so it never
-contaminates the next cell's baseline. Setting it above the measured
-free memory is an error, since no allocation could honour it.
-
-``vram_available_mb`` is recorded in the results but is not part of the
-consolidated CSV.
+Only the attempt that returns contributes to the result: its ``fit_time``,
+``predict_time``, RAM/VRAM peaks and batch observations are the ones recorded,
+so the failed attempt's cost never leaks into the numbers. ``get_result``
+reports that attempt's ``offload_mode`` as ``offload`` and whether a retry
+happened as ``oom_retried``; both are per-run observations, never averaged.
 """
 
 import contextlib
@@ -81,6 +82,7 @@ import warnings
 from pathlib import Path
 
 import tabicl
+import torch
 from benchopt import BaseSolver
 
 from benchmark_utils.defaults import (
@@ -90,9 +92,7 @@ from benchmark_utils.defaults import (
 )
 from benchmark_utils.memory_tracking import (
     ResourceTracker,
-    allocate_vram_reserve,
     cleanup_before_run,
-    get_available_vram_mb,
     get_gpu_info,
 )
 
@@ -139,16 +139,10 @@ class BaseTabICLSolver(BaseSolver):
         "n_estimators": [1, 2, 4, 8],
         "batch_size": [_DEFAULT_BATCH_SIZE],  # default; extend to sweep later
         "kv_cache": [False, "repr", True],
-        # Offloading comparisons are not part of the gallery study: keep the
-        # estimator default as the only value so the results table records it.
-        "offload_mode": ["auto"],
-        # Simulated memory budget, in MB. ``None`` (default) runs on the
-        # device as-is. A value below the free VRAM measured at the start of
-        # ``run`` is enforced by allocating a random-float reserve until only
-        # that much is left free, which emulates a smaller GPU and makes the
-        # auto-batching policy observable. CUDA only: combinations with any
-        # other device are skipped. See ``_reserve_vram``.
-        "available_memory": [None],
+        # The library default, i.e. no offloading. The parameter stays in the
+        # grid so the solved cell records the policy it asked for, next to the
+        # ``offload`` result key that records the policy that actually ran.
+        "offload_mode": [None],
         # No disk_offload_dir here — it comes from the objective's scratch_dir
         # parameter (see get_objective), so it's set once for all solvers.
         # TabICL's default: None leaves PyTorch's thread count alone (the
@@ -174,16 +168,6 @@ class BaseTabICLSolver(BaseSolver):
             return True, f"kv_cache={self.kv_cache!r} only supports n_classes <= 10."
         if not is_device_available(self.device):
             return True, f"device {self.device!r} is not available on this host."
-        # The simulated memory budget works by occupying driver-visible VRAM
-        # until only ``available_memory`` MB are left free. That needs a CUDA
-        # device: it is the only backend the benchmark queries for free
-        # memory, and the only one titrated this way.
-        if self.available_memory is not None and self.device != "cuda":
-            return True, (
-                f"available_memory={self.available_memory} MB is only supported "
-                f"with device='cuda'; got device={self.device!r}. "
-                "Set available_memory=None to run on this device."
-            )
         # disk offload needs a scratch dir; skip (not error) so the full grid
         # runs cleanly without crashing on this config.
         if self.offload_mode == "disk" and scratch_dir is None:
@@ -223,68 +207,38 @@ class BaseTabICLSolver(BaseSolver):
         if d is not None:
             shutil.rmtree(d, ignore_errors=True)
 
-    def _reserve_vram(self):
-        """Leave ``available_memory`` MB free on the device.
-
-        Called at the start of ``run``, right after the cleanup and the free
-        memory measurement, so the reserve is part of the baseline rather than
-        of the measured peak. ``None`` is a no-op; a value above the measured
-        free memory is an error, because it would describe a device with more
-        memory than this one has.
-
-        The reserve is a single tensor held in ``self._vram_reserve`` and
-        dropped by ``_cleanup_before_run`` at the end of the run that allocated
-        it.
-        """
-        self._vram_reserve = None
-        if self.available_memory is None:
-            return
-        if self.available_memory < 0:
-            raise ValueError(
-                f"available_memory must be non-negative, got {self.available_memory}."
-            )
-        measured = self.vram_available_mb
-        if measured is None:
-            raise RuntimeError(
-                f"available_memory={self.available_memory} MB was requested, but the "
-                f"free memory of device {self.device!r} cannot be queried."
-            )
-        if self.available_memory > measured:
-            raise RuntimeError(
-                f"available_memory={self.available_memory} MB exceeds the "
-                f"{measured:.0f} MB free on {self.device!r} after cleanup: cannot "
-                "emulate a device with more memory than this one has."
-            )
-        self._vram_reserve = allocate_vram_reserve(self.device, self.available_memory)
-
     def _cleanup_before_run(self):
-        """Release the previous cell's state, then clean the device.
+        """Release the previous attempt's state, then clean the device.
 
         Drops the fitted estimator (with its KV cache, which lives on the
-        device) and the simulated reserve tensor, then calls the module-level
-        ``cleanup_before_run`` (gc, host-cache release, synchronize and
-        ``empty_cache``). It runs at the start and in the ``finally`` of every
-        ``run``, and at the end of ``warm_up``: benchopt keeps every solver
-        instance alive for the whole invocation, so whatever a cell still
-        references stays charged to the driver and would shrink the budget
-        measured by the next one.
+        device) and the attempt's disk-offload directory, then calls the
+        module-level ``cleanup_before_run`` (gc, host-cache release, synchronize
+        and ``empty_cache``). It runs at the start and in the ``finally`` of
+        every ``run``, at the end of ``warm_up``, and between the two attempts
+        of an out-of-memory retry: benchopt keeps every solver instance alive for
+        the whole invocation, so whatever an attempt still references stays
+        charged to the driver and would otherwise be charged to the next
+        measurement.
         """
         self.estimator = None
-        self._vram_reserve = None
+        self._cleanup_disk_offload_dir()
         # Drop the references first, let the collector reclaim them, and only
         # then empty the cache: a live tensor cannot be handed back to the
         # driver, and a dead one only becomes reclaimable after a collection.
         gc.collect()
         cleanup_before_run(self.device)
 
-    def _build_estimator(self):
-        """Construct a fresh estimator with the current parameters.
+    def _build_estimator(self, offload_mode):
+        """Construct a fresh estimator for one attempt.
+
+        ``offload_mode`` is the policy this attempt runs with: the solver's
+        configured parameter, or ``"cpu"`` for an out-of-memory retry.
 
         ``disk_offload_dir`` is resolved from ``scratch_dir`` whenever a
-        scratch dir is available, regardless of ``offload_mode``. This lets
-        ``offload_mode='auto'`` fall back to disk offloading (per TabICL's
-        API) when VRAM is insufficient. When ``scratch_dir`` is None,
-        ``disk_offload_dir`` stays None and ``auto`` simply won't use disk.
+        scratch dir is available, regardless of ``offload_mode``, so the
+        directory is recorded even for policies that never write to it. When
+        ``scratch_dir`` is None, ``disk_offload_dir`` stays None and
+        ``offload_mode='disk'`` is skipped upstream (see ``skip``).
         """
         disk_offload_dir = None
         if self.scratch_dir is not None:
@@ -294,7 +248,7 @@ class BaseTabICLSolver(BaseSolver):
             n_estimators=self.n_estimators,
             batch_size=self.batch_size,
             kv_cache=self.kv_cache,
-            offload_mode=self.offload_mode,
+            offload_mode=offload_mode,
             disk_offload_dir=disk_offload_dir,
             n_jobs=self.n_jobs,
             verbose=True,
@@ -310,18 +264,12 @@ class BaseTabICLSolver(BaseSolver):
         self.scratch_dir = scratch_dir
         # Default; overwritten when an estimator is built.
         self._disk_offload_dir_used = None
-        # Free VRAM measured at the start of run (None on CPU); recorded as a
-        # result but not consolidated. Simulated reserve (a single tensor, or
-        # None), dropped at the end of every run.
-        self.vram_available_mb = None
-        self._vram_reserve = None
-        # Estimator is built in run().
+        # Estimator is built per attempt in run().
         self.estimator = None
-        # Resource trackers are per-phase: _tracker_fit covers the fit window,
-        # _tracker_predict covers the predict window. Each is started/stopped
-        # independently so peak RAM/VRAM is recorded separately per phase.
-        self._tracker_fit = None
-        self._tracker_predict = None
+        # The policy the successful attempt ran with, and whether an
+        # out-of-memory retry was needed; both reported in get_result.
+        self.offload_used = None
+        self.oom_retried = False
 
     def _predict(self, X):
         """Run the timed prediction on ``X``.
@@ -351,7 +299,7 @@ class BaseTabICLSolver(BaseSolver):
         from sklearn.base import clone
 
         # Untimed and not benchmarked: keep the estimator quiet.
-        est = clone(self._build_estimator()).set_params(verbose=False)
+        est = clone(self._build_estimator(self.offload_mode)).set_params(verbose=False)
         n_feat = self.X_train.shape[1]
         rng = np.random.default_rng(0)
         X_fit = rng.standard_normal((2, n_feat))
@@ -497,24 +445,30 @@ class BaseTabICLSolver(BaseSolver):
         finally:
             self._cleanup_before_run()
 
-    def _run(self, stop_val):
-        # Release whatever the previous repetition left behind (estimator, KV
-        # cache, simulated reserve) and clean the device, so the free-VRAM
-        # baseline measured below is not polluted by earlier cells.
-        self._cleanup_before_run()
+    def _run_attempt(self, offload_mode):
+        """Run one complete ``fit`` + ``predict`` attempt under a policy.
 
-        # Memory budget this run actually starts from: the driver's free VRAM
-        # right after the cleanup, before any checkpoint is loaded. Recorded
-        # for every accelerator run, with or without a simulated budget.
-        self.vram_available_mb = (
-            None if self.device == "cpu" else get_available_vram_mb(self.device)
-        )
-        # Emulate a smaller device when ``available_memory`` is set. Must run
-        # before the estimator is built so the checkpoint is loaded out of the
-        # simulated budget, exactly as on the smaller GPU.
-        self._reserve_vram()
+        Everything a single attempt needs lives here and nowhere else: the
+        estimator built for it, one ``ResourceTracker`` per phase, the captured
+        stage logs and their two parsers, and the two phase timings. The result
+        is returned rather than written to the solver, so an attempt that
+        raises leaves no timing or peak behind — the caller records only the
+        attempt that returns (see ``_run``).
 
-        self.estimator = self._build_estimator()
+        Parameters
+        ----------
+        offload_mode : str or None
+            Offload policy this attempt runs with: the solver's configured
+            value, or ``"cpu"`` for the out-of-memory retry.
+
+        Returns
+        -------
+        dict
+            The attempt's predictions, ``fit_time``/``predict_time``, the two
+            phase resource dicts, its observations, the ``offload_mode`` it ran
+            with, and the disk-offload directory used.
+        """
+        self.estimator = self._build_estimator(offload_mode)
 
         # Batches processed and resolved offload placement, per transformer
         # stage and phase. Stages that log nothing keep their None default;
@@ -526,17 +480,21 @@ class BaseTabICLSolver(BaseSolver):
             for stage in _OFFLOAD_STAGES
         }
 
-        # Fit window: tracker covers the fit (incl. kv_cache build) only.
-        self._tracker_fit = ResourceTracker()
-        self._tracker_fit.start()
+        # Fit window: tracker covers the fit (incl. kv_cache build) only. The
+        # tracker is stopped in a ``finally`` so an attempt that raises (an
+        # OOM, typically) cannot leave its sampling thread running.
+        tracker_fit = ResourceTracker()
+        tracker_fit.start()
         # Capture TabICL's verbose stage logs (tqdm bars go to stderr) to count
         # the batches processed by each transformer stage.
         stdout, stderr = io.StringIO(), io.StringIO()
         t0 = time.perf_counter()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            self.estimator.fit(self.X_train, self.y_train)
-        t1 = time.perf_counter()
-        self.resources_fit = self._tracker_fit.stop()
+        try:
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                self.estimator.fit(self.X_train, self.y_train)
+        finally:
+            t1 = time.perf_counter()
+            resources_fit = tracker_fit.stop()
         # One string per phase, shared by both parsers (no re-reading).
         fit_log = stdout.getvalue() + stderr.getvalue()
         self._record_nb_batches("fit", fit_log)
@@ -544,19 +502,64 @@ class BaseTabICLSolver(BaseSolver):
 
         # Predict window: fresh tracker, baseline is the post-fit state so
         # the peak reflects only the incremental predict allocations.
-        self._tracker_predict = ResourceTracker()
-        self._tracker_predict.start()
+        tracker_predict = ResourceTracker()
+        tracker_predict.start()
         stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            self.y_pred, self.y_score, self.y_encoder = self._predict(self.X_test)
-        t2 = time.perf_counter()
-        self.resources_predict = self._tracker_predict.stop()
+        try:
+            with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                y_pred, y_score, y_encoder = self._predict(self.X_test)
+        finally:
+            t2 = time.perf_counter()
+            resources_predict = tracker_predict.stop()
         predict_log = stdout.getvalue() + stderr.getvalue()
         self._record_nb_batches("predict", predict_log)
         self._record_offload("predict", predict_log)
 
-        self.fit_time = t1 - t0
-        self.predict_time = t2 - t1
+        return dict(
+            offload_mode=offload_mode,
+            y_pred=y_pred,
+            y_score=y_score,
+            y_encoder=y_encoder,
+            fit_time=t1 - t0,
+            predict_time=t2 - t1,
+            resources_fit=resources_fit,
+            resources_predict=resources_predict,
+            observations=dict(self.observations),
+            disk_offload_dir=self._disk_offload_dir_used,
+        )
+
+    def _run(self, stop_val):
+        # Release whatever the previous repetition left behind (estimator, KV
+        # cache, disk-offload dir) and clean the device before the first
+        # attempt is measured.
+        self._cleanup_before_run()
+
+        self.oom_retried = False
+        try:
+            attempt = self._run_attempt(self.offload_mode)
+        except torch.OutOfMemoryError:
+            # Exactly one retry, and only for an OOM on an accelerator: a CPU
+            # run has no fallback, and a policy already asking for CPU
+            # offloading would repeat an attempt that cannot succeed. A second
+            # OOM escapes this handler and fails the cell.
+            if self.device == "cpu" or self.offload_mode == "cpu":
+                raise
+            self._cleanup_before_run()
+            attempt = self._run_attempt("cpu")
+            self.oom_retried = True
+
+        # Record only the attempt that returned: its timings, its peaks and
+        # its observations. The failed attempt's cost is not accounted for.
+        self.y_pred = attempt["y_pred"]
+        self.y_score = attempt["y_score"]
+        self.y_encoder = attempt["y_encoder"]
+        self.fit_time = attempt["fit_time"]
+        self.predict_time = attempt["predict_time"]
+        self.resources_fit = attempt["resources_fit"]
+        self.resources_predict = attempt["resources_predict"]
+        self.observations = attempt["observations"]
+        self.offload_used = attempt["offload_mode"]
+        self._disk_offload_dir_used = attempt["disk_offload_dir"]
 
         # Predict-phase footprint accounting for the resident fit state (e.g.
         # the kv cache, the fitted estimator) that persists into predict: the
@@ -612,9 +615,11 @@ class BaseTabICLSolver(BaseSolver):
             disk_offload_dir=self._disk_offload_dir_used,
             device=device,
             gpu_name=gpu_name,
-            # Driver-reported free VRAM at the start of run, before loading
-            # anything (None on CPU). Simulation target is the solver param
-            # ``available_memory``, recorded by benchopt as p_solver_*.
-            vram_available_mb=self.vram_available_mb,
+            # The offload policy the successful attempt ran with (``"cpu"``
+            # after an out-of-memory retry) and whether that retry happened.
+            # Both are per-run observations, distinct from the requested
+            # policy benchopt records as ``p_solver_offload_mode``.
+            offload=self.offload_used,
+            oom_retried=self.oom_retried,
             **self.observations,
         )
