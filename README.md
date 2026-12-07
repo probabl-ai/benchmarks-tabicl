@@ -187,7 +187,7 @@ final = (
   | `n_estimators` | `1, 2, 4, 8` | ensemble size |
   | `batch_size` | `8` | default; extend to sweep |
   | `kv_cache` | `False, 'repr', True` | cache built during `fit` (`'repr'` caches row representations) |
-  | `offload_mode` | `None` | requested policy: `None`, `gpu`, `cpu`, `cpu-nopin` or `disk`; the grid runs `None` (no offloading). `disk` uses the objective's `scratch_dir`. The policy that actually ran is recorded in the `Offload used` column, the placement TabICL resolved in the `Offload fit …` / `Offload predict …` columns (see below) |
+  | `offload_mode` | `None` | requested policy: `None`, `gpu`, `cpu`, `cpu-nopin` or `disk`; the grid runs `None` (no offloading). `disk` uses the objective's `scratch_dir`. The policy that actually ran is recorded in the `Offload` column, the placement TabICL resolved in the `Offload fit …` / `Offload predict …` columns (see below) |
   | `n_jobs` | `-1` | use all CPU cores |
   | `device` | `cpu, cuda, mps, xpu` | explicit; runs for unavailable devices are skipped |
 
@@ -238,11 +238,11 @@ final = (
   cache is emptied, and the whole `fit` + `predict` block runs once more with
   `offload_mode="cpu"`. The row reports the timing and memory of the attempt
   that completed, so the failed attempt's cost is absent from the numbers.
-  `Offload used` records the policy of that successful attempt (`cpu` after a
-  retry, `None` on the default grid) and `OOM retried` whether the retry
-  happened; neither is averaged across repetitions. A second out-of-memory
-  error, an exception of another type, a run on `device="cpu"` and a policy
-  already set to `"cpu"` all fail the cell without a retry.
+  `Offload` records the policy of that successful attempt: `None` on the
+  default grid, `cpu` for a cell that was retried, so the column names the
+  retry on its own. It is not averaged across repetitions. A second
+  out-of-memory error, an exception of another type, a run on `device="cpu"`
+  and a policy already set to `"cpu"` all fail the cell without a retry.
 
 - **Datasets**: `Simulated` with a default grid
   `(1000, 20)`, `(5000, 50)`, `(10000, 100)`, `(50000, 100)` ×
