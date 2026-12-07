@@ -66,11 +66,11 @@ R2 = "R2"
 NB_ESTIMATORS = "Nb estimators"
 BATCH_SIZE = "Batch size"
 KV_CACHE = "KV cache"
-# The offload policy the successful attempt ran with (``objective_offload``),
-# and whether an out-of-memory retry switched it: per-run observations, see
-# ``_run`` in ``benchmark_utils/base_solver.py``.
-OFFLOAD_USED = "Offload used"
-OOM_RETRIED = "OOM retried"
+# The offload policy the successful attempt ran with (``objective_offload``): a
+# per-run observation, see ``_run`` in ``benchmark_utils/base_solver.py``. A
+# ``cpu`` value there identifies a cell that was retried after an
+# out-of-memory error.
+OFFLOAD = "Offload"
 # The *resolved* placement TabICL chose for each stage of each phase, read from
 # its decision log; see the offload observation paragraph in
 # ``benchmark_utils/base_solver.py``.
@@ -149,8 +149,7 @@ PARQUET_TABLE_DISPLAY_MAPPING = {
     "p_solver_n_jobs": NB_JOBS,
     "p_solver_device": DEVICE,
     "p_solver_use_amp": USE_AMP,
-    "objective_offload": OFFLOAD_USED,
-    "objective_oom_retried": OOM_RETRIED,
+    "objective_offload": OFFLOAD,
     "objective_gpu_name": GPU_NAME,
     "objective_torch_version": TORCH_VERSION,
     "objective_tabicl_version": TABICL_VERSION,
@@ -252,13 +251,11 @@ SOLVER_PARAM_COLUMNS = [
     USE_AMP,
 ]
 
-# The offload policy the successful attempt ran with, and whether an
-# out-of-memory retry switched it. They describe a single run, not the config,
-# so they are grouping-neutral: a repetition that retried must still average
-# with one that did not, and neither flag is ever averaged.
+# The offload policy the successful attempt ran with. It describes a single
+# run, not the config, so it is grouping-neutral: a repetition that retried
+# must still average with one that did not, and the value is never averaged.
 EFFECTIVE_OFFLOAD_COLUMNS = [
-    OFFLOAD_USED,
-    OOM_RETRIED,
+    OFFLOAD,
 ]
 
 # Resolved offload placement per transformer stage and phase. Like

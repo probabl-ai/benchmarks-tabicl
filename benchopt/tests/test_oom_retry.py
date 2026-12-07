@@ -4,8 +4,7 @@ The retry lives in ``BaseTabICLSolver._run``: one attempt runs with the
 configured ``offload_mode``, and a ``torch.OutOfMemoryError`` from it earns
 exactly one retry with ``offload_mode="cpu"`` on a freshly built estimator.
 Only the attempt that returns contributes timings, peaks and observations, and
-``get_result`` reports that attempt's policy as ``offload`` plus an
-``oom_retried`` flag.
+``get_result`` reports that attempt's policy as ``offload``.
 
 These tests use a fake estimator and a fake ``ResourceTracker``: no checkpoint,
 no real torch device and no GPU are involved. ``torch.OutOfMemoryError`` is a
@@ -171,7 +170,6 @@ def test_one_oom_is_retried_with_cpu_offloading(monkeypatch):
         None,
         "cpu",
     ]
-    assert solver.oom_retried is True
     assert solver.offload_used == "cpu"
     # Only the successful attempt's windows are recorded: they are the ones
     # created after the failed attempt's single (stopped) tracker.
@@ -183,7 +181,7 @@ def test_one_oom_is_retried_with_cpu_offloading(monkeypatch):
 
     result = solver.get_result()
     assert result["offload"] == "cpu"
-    assert result["oom_retried"] is True
+    assert "oom_retried" not in result
     assert "vram_available_mb" not in result
 
 
@@ -235,7 +233,7 @@ def test_policy_already_cpu_does_not_retry(monkeypatch):
     assert len(FakeEstimator.made) == 1
 
 
-def test_successful_first_attempt_records_no_retry(monkeypatch):
+def test_successful_first_attempt_records_configured_policy(monkeypatch):
     """Without an OOM the configured policy is the one reported."""
     _prepare(monkeypatch, [], [0.0, 1.0, 2.0])
     solver = make_solver(device="cuda", offload_mode=None)
@@ -243,11 +241,12 @@ def test_successful_first_attempt_records_no_retry(monkeypatch):
     solver._run(1)
 
     assert len(FakeEstimator.made) == 1
-    assert solver.oom_retried is False
     assert solver.offload_used is None
     assert solver.fit_time == 1.0
     assert solver.predict_time == 1.0
-    assert solver.get_result()["offload"] is None
+    result = solver.get_result()
+    assert result["offload"] is None
+    assert "oom_retried" not in result
 
 
 def test_available_memory_is_gone_everywhere():
@@ -262,19 +261,26 @@ def test_available_memory_is_gone_everywhere():
     assert "available_memory" not in evaluate_params
     assert "vram_available_mb" not in evaluate_params
     assert "offload" in evaluate_params
-    assert "oom_retried" in evaluate_params
+    assert "oom_retried" not in evaluate_params
 
     assert not hasattr(memory_tracking, "allocate_vram_reserve")
     assert not hasattr(memory_tracking, "get_available_vram_mb")
 
+
+def test_consolidation_reports_the_offload_column():
+    """The effective policy is one column named exactly ``Offload``."""
     mapping = consolidation.PARQUET_TABLE_DISPLAY_MAPPING
-    assert "p_solver_available_memory" not in mapping
+    assert mapping["objective_offload"] == "Offload"
+    # The requested policy stays in the parquet and out of the table.
     assert "p_solver_offload_mode" not in mapping
-    assert mapping["objective_offload"] == "Offload used"
-    assert mapping["objective_oom_retried"] == "OOM retried"
-    assert "Offload mode" not in consolidation.TABLE_DISPLAY_ORDER
-    assert "Offload used" in consolidation.TABLE_DISPLAY_ORDER
-    assert "OOM retried" in consolidation.TABLE_DISPLAY_ORDER
+    # There is no retry column: the policy value carries the retry.
+    assert "objective_oom_retried" not in mapping
+    assert "OOM retried" not in consolidation.TABLE_DISPLAY_ORDER
+
+    order = list(consolidation.TABLE_DISPLAY_ORDER)
+    assert order.count("Offload") == 1
+    # The effective policy introduces the six resolved-placement columns.
+    assert order.index("Offload") == order.index(consolidation.OFFLOAD_COLUMNS[0]) - 1
 
 
 def _row(**overrides):
@@ -319,12 +325,11 @@ def _row(**overrides):
 
 
 def test_legacy_parquet_loads_with_empty_offload_cells(tmp_path):
-    """A pre-retry parquet keeps loading, its new columns left empty."""
+    """A pre-retry parquet keeps loading, its new column left empty."""
     legacy = _row(p_dataset_n_train_samples=1000)
     current = _row(
         p_dataset_n_train_samples=5000,
         objective_offload="cpu",
-        objective_oom_retried=True,
     )
 
     legacy_path = tmp_path / "legacy.parquet"
@@ -335,11 +340,9 @@ def test_legacy_parquet_loads_with_empty_offload_cells(tmp_path):
     table = consolidation._build_table([str(legacy_path), str(current_path)])
     by_train = table.set_index(consolidation.NB_TRAIN_SAMPLES)
 
-    columns = [consolidation.OFFLOAD_USED, consolidation.OOM_RETRIED]
-    assert by_train.loc[1000, columns].tolist() == ["", ""]
-    used, retried = by_train.loc[5000, columns].tolist()
-    assert used == "cpu"
-    assert bool(retried) is True
+    assert by_train.loc[1000, consolidation.OFFLOAD] == ""
+    assert by_train.loc[5000, consolidation.OFFLOAD] == "cpu"
+    assert "OOM retried" not in table.columns
 
 
 if __name__ == "__main__":

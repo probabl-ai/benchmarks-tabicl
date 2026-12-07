@@ -44,7 +44,8 @@ they were kept in host memory, ``disk`` when they were written to the disk
 offload directory. Read them next to the solver's ``offload_mode`` parameter,
 which is the requested policy. They are per-run observations, never averaged.
 The ``offload`` result key records the policy the successful attempt actually
-ran with, i.e. ``cpu`` when an out-of-memory retry switched it.
+ran with, i.e. ``cpu`` when an out-of-memory retry switched it. That is a
+per-run observation, never averaged.
 
 A stage that logs no decision keeps ``None`` in its own column. A phase whose
 log carries no decision line at all leaves all three of its columns ``None``
@@ -67,8 +68,9 @@ already ``"cpu"`` (where a second identical attempt cannot succeed).
 Only the attempt that returns contributes to the result: its ``fit_time``,
 ``predict_time``, RAM/VRAM peaks and batch observations are the ones recorded,
 so the failed attempt's cost never leaks into the numbers. ``get_result``
-reports that attempt's ``offload_mode`` as ``offload`` and whether a retry
-happened as ``oom_retried``; both are per-run observations, never averaged.
+reports that attempt's ``offload_mode`` as ``offload``, which carries the
+retry on its own: the requested policy is ``None`` in the grid, so a ``cpu``
+offload value only comes from the fallback.
 """
 
 import contextlib
@@ -266,10 +268,8 @@ class BaseTabICLSolver(BaseSolver):
         self._disk_offload_dir_used = None
         # Estimator is built per attempt in run().
         self.estimator = None
-        # The policy the successful attempt ran with, and whether an
-        # out-of-memory retry was needed; both reported in get_result.
+        # The policy the successful attempt ran with, reported in get_result.
         self.offload_used = None
-        self.oom_retried = False
 
     def _predict(self, X):
         """Run the timed prediction on ``X``.
@@ -534,7 +534,6 @@ class BaseTabICLSolver(BaseSolver):
         # attempt is measured.
         self._cleanup_before_run()
 
-        self.oom_retried = False
         try:
             attempt = self._run_attempt(self.offload_mode)
         except torch.OutOfMemoryError:
@@ -546,7 +545,6 @@ class BaseTabICLSolver(BaseSolver):
                 raise
             self._cleanup_before_run()
             attempt = self._run_attempt("cpu")
-            self.oom_retried = True
 
         # Record only the attempt that returned: its timings, its peaks and
         # its observations. The failed attempt's cost is not accounted for.
@@ -616,10 +614,9 @@ class BaseTabICLSolver(BaseSolver):
             device=device,
             gpu_name=gpu_name,
             # The offload policy the successful attempt ran with (``"cpu"``
-            # after an out-of-memory retry) and whether that retry happened.
-            # Both are per-run observations, distinct from the requested
-            # policy benchopt records as ``p_solver_offload_mode``.
+            # after an out-of-memory retry), a per-run observation distinct
+            # from the requested policy benchopt records as
+            # ``p_solver_offload_mode``.
             offload=self.offload_used,
-            oom_retried=self.oom_retried,
             **self.observations,
         )
