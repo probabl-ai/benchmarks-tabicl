@@ -275,7 +275,7 @@ class BaseTabICLSolver(BaseSolver):
         # Estimator is built per attempt in run().
         self.estimator = None
         # The policy the successful attempt ran with, reported in get_result.
-        self.offload_used = None
+        self.offload_mode_used = None
 
     def _predict(self, X):
         """Run the timed prediction on ``X``.
@@ -562,7 +562,7 @@ class BaseTabICLSolver(BaseSolver):
         self.resources_fit = attempt["resources_fit"]
         self.resources_predict = attempt["resources_predict"]
         self.observations = attempt["observations"]
-        self.offload_used = attempt["offload_mode"]
+        self.offload_mode_used = attempt["offload_mode"]
         self._disk_offload_dir_used = attempt["disk_offload_dir"]
 
         # Predict-phase footprint accounting for the resident fit state (e.g.
@@ -620,9 +620,9 @@ class BaseTabICLSolver(BaseSolver):
             device=device,
             gpu_name=gpu_name,
             # The offload policy the successful attempt ran with (``"cpu"``
-            # after an out-of-memory retry), a per-run observation distinct
-            # from the requested policy benchopt records as
+            # after an out-of-memory retry), a per-run observation. The
+            # requested policy is recorded separately as
             # ``p_solver_offload_mode``.
-            offload_mode=self.offload_used,
+            offload_mode=self.offload_mode_used,
             **self.observations,
         )

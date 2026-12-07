@@ -170,7 +170,7 @@ def test_one_oom_is_retried_with_cpu_offloading(monkeypatch):
         None,
         "cpu",
     ]
-    assert solver.offload_used == "cpu"
+    assert solver.offload_mode_used == "cpu"
     # Only the successful attempt's windows are recorded: they are the ones
     # created after the failed attempt's single (stopped) tracker.
     assert solver.resources_fit["ram_peak_mb"] == 1.0
@@ -241,7 +241,7 @@ def test_successful_first_attempt_records_configured_policy(monkeypatch):
     solver._run(1)
 
     assert len(FakeEstimator.made) == 1
-    assert solver.offload_used is None
+    assert solver.offload_mode_used is None
     assert solver.fit_time == 1.0
     assert solver.predict_time == 1.0
     result = solver.get_result()
@@ -267,10 +267,10 @@ def test_available_memory_is_gone_everywhere():
     assert not hasattr(memory_tracking, "get_available_vram_mb")
 
 
-def test_consolidation_reports_the_offload_column():
-    """The effective policy is one column named exactly ``Offload``."""
+def test_consolidation_reports_the_offload_mode_column():
+    """The effective policy is one column named exactly ``Offload mode``."""
     mapping = consolidation.PARQUET_TABLE_DISPLAY_MAPPING
-    assert mapping["objective_offload_mode"] == "Offload"
+    assert mapping["objective_offload_mode"] == "Offload mode"
     # The requested policy stays in the parquet and out of the table.
     assert "p_solver_offload_mode" not in mapping
     # There is no retry column: the policy value carries the retry.
@@ -278,9 +278,11 @@ def test_consolidation_reports_the_offload_column():
     assert "OOM retried" not in consolidation.TABLE_DISPLAY_ORDER
 
     order = list(consolidation.TABLE_DISPLAY_ORDER)
-    assert order.count("Offload") == 1
+    assert order.count("Offload mode") == 1
     # The effective policy introduces the six resolved-placement columns.
-    assert order.index("Offload") == order.index(consolidation.OFFLOAD_COLUMNS[0]) - 1
+    assert (
+        order.index("Offload mode") == order.index(consolidation.OFFLOAD_COLUMNS[0]) - 1
+    )
 
 
 def _row(**overrides):
@@ -340,9 +342,23 @@ def test_legacy_parquet_loads_with_empty_offload_cells(tmp_path):
     table = consolidation._build_table([str(legacy_path), str(current_path)])
     by_train = table.set_index(consolidation.NB_TRAIN_SAMPLES)
 
-    assert by_train.loc[1000, consolidation.OFFLOAD] == ""
-    assert by_train.loc[5000, consolidation.OFFLOAD] == "cpu"
+    assert by_train.loc[1000, consolidation.OFFLOAD_MODE] == ""
+    assert by_train.loc[5000, consolidation.OFFLOAD_MODE] == "cpu"
     assert "OOM retried" not in table.columns
+
+
+def test_offload_mode_column_reports_the_policy_used(tmp_path):
+    """A recorded ``cpu`` fills the cell; the requested ``None`` stays out."""
+    row = _row(
+        p_solver_offload_mode=None,
+        objective_offload_mode="cpu",
+    )
+    path = tmp_path / "retried.parquet"
+    pd.DataFrame([row]).to_parquet(path)
+
+    table = consolidation._build_table([str(path)])
+    assert table.loc[0, consolidation.OFFLOAD_MODE] == "cpu"
+    assert "p_solver_offload_mode" not in table.columns
 
 
 if __name__ == "__main__":

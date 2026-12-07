@@ -66,11 +66,12 @@ R2 = "R2"
 NB_ESTIMATORS = "Nb estimators"
 BATCH_SIZE = "Batch size"
 KV_CACHE = "KV cache"
-# The offload policy the successful attempt ran with
-# (``objective_offload_mode``): a per-run observation, see ``_run`` in
-# ``benchmark_utils/base_solver.py``. A ``cpu`` value there identifies a cell
-# that was retried after an out-of-memory error.
-OFFLOAD = "Offload"
+# The effective offload policy, from ``objective_offload_mode``: the policy
+# the successful attempt ran with, recorded per run (see ``_run`` in
+# ``benchmark_utils/base_solver.py``). A ``cpu`` value marks a cell retried
+# after an out-of-memory error. The requested policy benchopt records as
+# ``p_solver_offload_mode`` stays in the parquet.
+OFFLOAD_MODE = "Offload mode"
 # The *resolved* placement TabICL chose for each stage of each phase, read from
 # its decision log; see the offload observation paragraph in
 # ``benchmark_utils/base_solver.py``.
@@ -149,7 +150,7 @@ PARQUET_TABLE_DISPLAY_MAPPING = {
     "p_solver_n_jobs": NB_JOBS,
     "p_solver_device": DEVICE,
     "p_solver_use_amp": USE_AMP,
-    "objective_offload_mode": OFFLOAD,
+    "objective_offload_mode": OFFLOAD_MODE,
     "objective_gpu_name": GPU_NAME,
     "objective_torch_version": TORCH_VERSION,
     "objective_tabicl_version": TABICL_VERSION,
@@ -285,7 +286,7 @@ TABLE_DISPLAY_ORDER = (
     + SOLVER_PARAM_COLUMNS
     # The offload policy the successful attempt ran with: a per-run
     # observation, grouping-neutral and never averaged.
-    + [OFFLOAD]
+    + [OFFLOAD_MODE]
     + OFFLOAD_COLUMNS
     # Per-run batch counts (integers, or empty when the stage did not run).
     + [
