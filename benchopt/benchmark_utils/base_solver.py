@@ -43,9 +43,9 @@ stage: ``gpu`` when its outputs were kept on the accelerator, ``cpu`` when
 they were kept in host memory, ``disk`` when they were written to the disk
 offload directory. Read them next to the solver's ``offload_mode`` parameter,
 which is the requested policy. They are per-run observations, never averaged.
-The ``offload`` result key records the policy the successful attempt actually
-ran with, i.e. ``cpu`` when an out-of-memory retry switched it. That is a
-per-run observation, never averaged.
+The ``offload_mode`` result key records the policy the successful attempt
+actually ran with, i.e. ``cpu`` when an out-of-memory retry switched it. That
+is a per-run observation, never averaged.
 
 A stage that logs no decision keeps ``None`` in its own column. A phase whose
 log carries no decision line at all leaves all three of its columns ``None``
@@ -68,9 +68,9 @@ already ``"cpu"`` (where a second identical attempt cannot succeed).
 Only the attempt that returns contributes to the result: its ``fit_time``,
 ``predict_time``, RAM/VRAM peaks and batch observations are the ones recorded,
 so the failed attempt's cost never leaks into the numbers. ``get_result``
-reports that attempt's ``offload_mode`` as ``offload``, which carries the
-retry on its own: the requested policy is ``None`` in the grid, so a ``cpu``
-offload value only comes from the fallback.
+reports the policy of that attempt under the ``offload_mode`` result key,
+which carries the retry on its own: the requested policy is ``None`` in the
+grid, so a ``cpu`` value only comes from the fallback.
 """
 
 import contextlib
@@ -143,7 +143,7 @@ class BaseTabICLSolver(BaseSolver):
         "kv_cache": [False, "repr", True],
         # The library default, i.e. no offloading. The parameter stays in the
         # grid so the solved cell records the policy it asked for, next to the
-        # ``offload`` result key that records the policy that actually ran.
+        # ``offload_mode`` result key that records the policy that actually ran.
         "offload_mode": [None],
         # No disk_offload_dir here — it comes from the objective's scratch_dir
         # parameter (see get_objective), so it's set once for all solvers.
@@ -221,6 +221,12 @@ class BaseTabICLSolver(BaseSolver):
         the whole invocation, so whatever an attempt still references stays
         charged to the driver and would otherwise be charged to the next
         measurement.
+
+        The disk-offload cleanup belongs here because every attempt allocates
+        its own directory, and a retry overwrites ``_disk_offload_dir_used``
+        with the new one. Without the call between attempts, the failed
+        attempt's directory would be orphaned: its path is no longer recorded
+        anywhere and no later cleanup can find it.
         """
         self.estimator = None
         self._cleanup_disk_offload_dir()
@@ -617,6 +623,6 @@ class BaseTabICLSolver(BaseSolver):
             # after an out-of-memory retry), a per-run observation distinct
             # from the requested policy benchopt records as
             # ``p_solver_offload_mode``.
-            offload=self.offload_used,
+            offload_mode=self.offload_used,
             **self.observations,
         )

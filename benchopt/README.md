@@ -274,10 +274,10 @@ final = (
   `offload_mode="cpu"`. The row reports the timing and memory of the attempt
   that completed, so the failed attempt's cost is absent from the numbers.
   `Offload` records the policy of that successful attempt: `None` on the
-  default grid, `cpu` for a cell that was retried, so the column names the
-  retry on its own. It is not averaged across repetitions. A second
-  out-of-memory error, an exception of another type, a run on `device="cpu"`
-  and a policy already set to `"cpu"` all fail the cell without a retry.
+  default grid, `cpu` for a cell retried after an out-of-memory error. The
+  value is not averaged across repetitions. A second out-of-memory error, an
+  exception of another type, a run on `device="cpu"` and a policy already set
+  to `"cpu"` all fail the cell without a retry.
 
 - **Datasets**: `Simulated`, a synthetic generator with independent
   `n_train_samples`, `n_features` and `n_test_samples` parameters, so the rows

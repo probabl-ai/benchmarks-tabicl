@@ -19,9 +19,9 @@ RAM, CUDA version, package versions) in every result parquet. The
 accelerator actually selected by TabICL, which benchopt does not record.
 
 One per-run observation describes the setup that actually produced a row:
-``offload`` is the offload policy the successful solver attempt ran with,
-which differs from the requested solver parameter when an out-of-memory retry
-switched it to ``"cpu"``. It is not averaged across repetitions.
+the ``offload_mode`` key holds the offload policy the successful solver
+attempt ran with, so a cell retried after an out-of-memory error reports
+``"cpu"`` there. It is not averaged across repetitions.
 """
 
 import warnings
@@ -132,7 +132,7 @@ class Objective(BaseObjective):
         disk_offload_dir=None,
         device="cpu",
         gpu_name=None,
-        offload=None,
+        offload_mode=None,
         fit_offload_tf_col=None,
         fit_offload_tf_row=None,
         fit_offload_tf_icl=None,
@@ -174,9 +174,9 @@ class Objective(BaseObjective):
             "gpu_name": gpu_name,
             "device": device,
             # The offload policy the successful attempt ran with. Stored by
-            # benchopt as ``objective_offload``, next to the requested policy
-            # in ``p_solver_offload_mode``.
-            "offload": offload,
+            # benchopt as ``objective_offload_mode``, next to the requested
+            # policy in ``p_solver_offload_mode``.
+            "offload_mode": offload_mode,
             # Resolved offload placement per transformer stage and phase
             # (``gpu``/``cpu``/``disk``); the requested policy is the solver
             # parameter ``offload_mode``. Stored by benchopt as
