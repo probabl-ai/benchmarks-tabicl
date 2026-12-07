@@ -66,10 +66,10 @@ R2 = "R2"
 NB_ESTIMATORS = "Nb estimators"
 BATCH_SIZE = "Batch size"
 KV_CACHE = "KV cache"
-# The offload policy the successful attempt ran with (``objective_offload``): a
-# per-run observation, see ``_run`` in ``benchmark_utils/base_solver.py``. A
-# ``cpu`` value there identifies a cell that was retried after an
-# out-of-memory error.
+# The offload policy the successful attempt ran with
+# (``objective_offload_mode``): a per-run observation, see ``_run`` in
+# ``benchmark_utils/base_solver.py``. A ``cpu`` value there identifies a cell
+# that was retried after an out-of-memory error.
 OFFLOAD = "Offload"
 # The *resolved* placement TabICL chose for each stage of each phase, read from
 # its decision log; see the offload observation paragraph in
@@ -149,7 +149,7 @@ PARQUET_TABLE_DISPLAY_MAPPING = {
     "p_solver_n_jobs": NB_JOBS,
     "p_solver_device": DEVICE,
     "p_solver_use_amp": USE_AMP,
-    "objective_offload": OFFLOAD,
+    "objective_offload_mode": OFFLOAD,
     "objective_gpu_name": GPU_NAME,
     "objective_torch_version": TORCH_VERSION,
     "objective_tabicl_version": TABICL_VERSION,
@@ -221,17 +221,6 @@ PRIMARY_METRIC_COLUMNS = [
     VRAM_PEAK_PREDICT,
 ]
 
-# Per-run batching observations (not averaged across repetitions, not metric
-# columns: they are integers, or empty when the stage did not run).
-OBSERVATION_COLUMNS = [
-    FIT_NB_BATCHES_TF_COL,
-    FIT_NB_BATCHES_TF_ROW,
-    FIT_NB_BATCHES_TF_ICL,
-    PREDICT_NB_BATCHES_TF_COL,
-    PREDICT_NB_BATCHES_TF_ROW,
-    PREDICT_NB_BATCHES_TF_ICL,
-]
-
 SANITY_METRIC_COLUMNS = [
     ACCURACY,
     LOG_LOSS,
@@ -251,15 +240,8 @@ SOLVER_PARAM_COLUMNS = [
     USE_AMP,
 ]
 
-# The offload policy the successful attempt ran with. It describes a single
-# run, not the config, so it is grouping-neutral: a repetition that retried
-# must still average with one that did not, and the value is never averaged.
-EFFECTIVE_OFFLOAD_COLUMNS = [
-    OFFLOAD,
-]
-
-# Resolved offload placement per transformer stage and phase. Like
-# OBSERVATION_COLUMNS these are per-run observations: absent from
+# Resolved offload placement per transformer stage and phase. Like the
+# batch-count columns, these are per-run observations: absent from
 # SOLVER_PARAM_COLUMNS (grouping and dedup keys) and from
 # NUMERIC_METRIC_COLUMNS (averaging).
 OFFLOAD_COLUMNS = [
@@ -301,9 +283,19 @@ TABLE_DISPLAY_ORDER = (
     LEFT_FRAME_COLUMNS
     + PRIMARY_METRIC_COLUMNS
     + SOLVER_PARAM_COLUMNS
-    + EFFECTIVE_OFFLOAD_COLUMNS
+    # The offload policy the successful attempt ran with: a per-run
+    # observation, grouping-neutral and never averaged.
+    + [OFFLOAD]
     + OFFLOAD_COLUMNS
-    + OBSERVATION_COLUMNS
+    # Per-run batch counts (integers, or empty when the stage did not run).
+    + [
+        FIT_NB_BATCHES_TF_COL,
+        FIT_NB_BATCHES_TF_ROW,
+        FIT_NB_BATCHES_TF_ICL,
+        PREDICT_NB_BATCHES_TF_COL,
+        PREDICT_NB_BATCHES_TF_ROW,
+        PREDICT_NB_BATCHES_TF_ICL,
+    ]
     + PROVENANCE_COLUMNS
     + SANITY_METRIC_COLUMNS
     + [RUN_DATE]

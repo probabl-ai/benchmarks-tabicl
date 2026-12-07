@@ -4,7 +4,7 @@ The retry lives in ``BaseTabICLSolver._run``: one attempt runs with the
 configured ``offload_mode``, and a ``torch.OutOfMemoryError`` from it earns
 exactly one retry with ``offload_mode="cpu"`` on a freshly built estimator.
 Only the attempt that returns contributes timings, peaks and observations, and
-``get_result`` reports that attempt's policy as ``offload``.
+``get_result`` reports that attempt's policy under the ``offload_mode`` key.
 
 These tests use a fake estimator and a fake ``ResourceTracker``: no checkpoint,
 no real torch device and no GPU are involved. ``torch.OutOfMemoryError`` is a
@@ -180,7 +180,7 @@ def test_one_oom_is_retried_with_cpu_offloading(monkeypatch):
     assert solver.observations["predict_offload_tf_col"] == "gpu"
 
     result = solver.get_result()
-    assert result["offload"] == "cpu"
+    assert result["offload_mode"] == "cpu"
     assert "oom_retried" not in result
     assert "vram_available_mb" not in result
 
@@ -245,7 +245,7 @@ def test_successful_first_attempt_records_configured_policy(monkeypatch):
     assert solver.fit_time == 1.0
     assert solver.predict_time == 1.0
     result = solver.get_result()
-    assert result["offload"] is None
+    assert result["offload_mode"] is None
     assert "oom_retried" not in result
 
 
@@ -260,7 +260,7 @@ def test_available_memory_is_gone_everywhere():
     ).parameters
     assert "available_memory" not in evaluate_params
     assert "vram_available_mb" not in evaluate_params
-    assert "offload" in evaluate_params
+    assert "offload_mode" in evaluate_params
     assert "oom_retried" not in evaluate_params
 
     assert not hasattr(memory_tracking, "allocate_vram_reserve")
@@ -270,7 +270,7 @@ def test_available_memory_is_gone_everywhere():
 def test_consolidation_reports_the_offload_column():
     """The effective policy is one column named exactly ``Offload``."""
     mapping = consolidation.PARQUET_TABLE_DISPLAY_MAPPING
-    assert mapping["objective_offload"] == "Offload"
+    assert mapping["objective_offload_mode"] == "Offload"
     # The requested policy stays in the parquet and out of the table.
     assert "p_solver_offload_mode" not in mapping
     # There is no retry column: the policy value carries the retry.
@@ -329,7 +329,7 @@ def test_legacy_parquet_loads_with_empty_offload_cells(tmp_path):
     legacy = _row(p_dataset_n_train_samples=1000)
     current = _row(
         p_dataset_n_train_samples=5000,
-        objective_offload="cpu",
+        objective_offload_mode="cpu",
     )
 
     legacy_path = tmp_path / "legacy.parquet"
