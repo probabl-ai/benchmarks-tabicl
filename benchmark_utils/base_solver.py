@@ -57,13 +57,23 @@ Out-of-memory retry
 -------------------
 ``run`` cleans the device, then runs one attempt covering both ``fit`` and
 ``predict`` with the configured ``offload_mode``. On an accelerator, a
-``torch.OutOfMemoryError`` raised by that attempt earns exactly one retry: the
-estimator is dropped, the collector and the accelerator cache are run, the
-estimator is rebuilt from scratch, and the whole attempt runs again with
-``offload_mode="cpu"``. Nothing else is retried. A second OOM propagates and
-the cell fails, as does any non-OOM exception, an OOM on ``device="cpu"``
-(where there is nothing to fall back to) and an OOM on a run whose policy is
-already ``"cpu"`` (where a second identical attempt cannot succeed).
+``torch.OutOfMemoryError`` raised by that attempt earns exactly one retry with
+``offload_mode="cpu"``.
+
+The cleanup that separates the two attempts runs after the ``except`` block
+has been left, and that ordering is what makes it effective. While the handler
+runs, the exception and its traceback keep every frame of the failed attempt
+alive, and those frames hold its tensors, so a cleanup inside the handler
+leaves the attempt's memory charged to the card. The handler records the
+failure and returns; once it has exited, nothing references the exception,
+the collector releases the attempt's tensors, and ``empty_cache`` hands their
+blocks back to the driver. The retry then rebuilds the estimator from scratch
+and runs the whole attempt again under ``offload_mode="cpu"``.
+
+Nothing else is retried. A second OOM propagates and the cell fails, as does
+any non-OOM exception, an OOM on ``device="cpu"`` (where there is nothing to
+fall back to) and an OOM on a run whose policy is already ``"cpu"`` (where a
+second identical attempt cannot succeed).
 
 Only the attempt that returns contributes to the result: its ``fit_time``,
 ``predict_time``, RAM/VRAM peaks and batch observations are the ones recorded,
@@ -220,7 +230,10 @@ class BaseTabICLSolver(BaseSolver):
         of an out-of-memory retry: benchopt keeps every solver instance alive for
         the whole invocation, so whatever an attempt still references stays
         charged to the driver and would otherwise be charged to the next
-        measurement.
+        measurement. The retry calls it from outside the handler, after the
+        exception and its traceback have been dropped; a call inside the handler
+        frees nothing, because the traceback still holds the failed attempt's
+        frames and their tensors.
 
         The disk-offload cleanup belongs here because every attempt allocates
         its own directory, and a retry overwrites ``_disk_offload_dir_used``
@@ -549,6 +562,20 @@ class BaseTabICLSolver(BaseSolver):
             # OOM escapes this handler and fails the cell.
             if self.device == "cpu" or self.offload_mode == "cpu":
                 raise
+            # Record the failure and fall out of the handler. The exception is
+            # left unbound: a name that outlived this block would keep the
+            # traceback — and every frame and tensor it holds — alive, which
+            # is the memory the retry needs back.
+            oom = True
+        else:
+            oom = False
+
+        # Clean up here, with the ``except`` block left. While the handler was
+        # running, the exception's traceback kept the failed attempt's frames
+        # alive, so the collector and ``empty_cache`` inside it freed nothing;
+        # outside it, the tensors are unreachable and their blocks return to
+        # the driver before the retry allocates anything.
+        if oom:
             self._cleanup_before_run()
             attempt = self._run_attempt("cpu")
 

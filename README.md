@@ -236,8 +236,10 @@ final = (
   **Out-of-memory retry.** On an accelerator, an attempt that raises
   `torch.OutOfMemoryError` is discarded: the estimator is dropped, the device
   cache is emptied, and the whole `fit` + `predict` block runs once more with
-  `offload_mode="cpu"`. The row reports the timing and memory of the attempt
-  that completed, so the failed attempt's cost is absent from the numbers.
+  `offload_mode="cpu"`. The cleanup runs once the failure has been handled, so
+  the failed attempt's tensors are released before the retry allocates. The row
+  reports the timing and memory of the attempt that completed, so the failed
+  attempt's cost is absent from the numbers.
   `Offload mode` reports the policy that attempt ran with: `None` on the
   default grid, `cpu` for a cell retried after an out-of-memory error. The
   value is not averaged across repetitions. The requested policy stays in the
