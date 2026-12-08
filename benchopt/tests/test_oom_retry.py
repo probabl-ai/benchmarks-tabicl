@@ -9,7 +9,9 @@ Only the attempt that returns contributes timings, peaks and observations, and
 These tests use a fake estimator and a fake ``ResourceTracker``: no checkpoint,
 no real torch device and no GPU are involved. ``torch.OutOfMemoryError`` is a
 plain exception class and can be raised on a CPU-only machine, which is what
-the fake estimator does on the attempt it is told to fail.
+the fake estimator does on the attempt it is told to fail. The cleanup that
+separates the two attempts runs after the handler has exited, so the failed
+attempt's traceback no longer pins its frames and their tensors.
 """
 
 import inspect
@@ -153,6 +155,32 @@ def make_solver(device="cuda", offload_mode=None):
     return solver
 
 
+def _spy_retry_calls(monkeypatch):
+    """Record every cleanup and attempt call with the exception in flight.
+
+    Each entry is ``("cleanup", exc_type)`` or
+    ``("attempt", offload_mode, exc_type)``, where ``exc_type`` is
+    ``sys.exc_info()[0]`` at the moment of the call. The order of the entries
+    shows where the retry's cleanup sits; the ``exc_type`` shows whether the
+    ``except`` block was still running.
+    """
+    events = []
+    original_cleanup = BaseTabICLSolver._cleanup_before_run
+    original_attempt = BaseTabICLSolver._run_attempt
+
+    def cleanup(self):
+        events.append(("cleanup", sys.exc_info()[0]))
+        return original_cleanup(self)
+
+    def attempt(self, offload_mode):
+        events.append(("attempt", offload_mode, sys.exc_info()[0]))
+        return original_attempt(self, offload_mode)
+
+    monkeypatch.setattr(BaseTabICLSolver, "_cleanup_before_run", cleanup)
+    monkeypatch.setattr(BaseTabICLSolver, "_run_attempt", attempt)
+    return events
+
+
 def test_one_oom_is_retried_with_cpu_offloading(monkeypatch):
     """A first-attempt OOM costs exactly one retry, and only its cost is kept."""
     # Attempt 1 fails in fit (two clock reads), attempt 2 runs both phases
@@ -183,6 +211,33 @@ def test_one_oom_is_retried_with_cpu_offloading(monkeypatch):
     assert result["offload_mode"] == "cpu"
     assert "oom_retried" not in result
     assert "vram_available_mb" not in result
+
+
+def test_retry_cleanup_runs_after_the_except_block_is_left(monkeypatch):
+    """The retry's cleanup meets no exception in flight.
+
+    A live exception keeps its traceback's frames, and the tensors they hold,
+    reachable, so the memory only comes back once the handler has exited. The
+    recorded call order places the cleanup between the two attempts, and the
+    exception type recorded at that call tells whether the handler was still
+    running: ``None`` means it had already been left.
+    """
+    _prepare(
+        monkeypatch,
+        [torch.OutOfMemoryError("simulated OOM")],
+        [0.0, 10.0, 100.0, 101.0, 102.0],
+    )
+    solver = make_solver(device="cuda", offload_mode=None)
+    events = _spy_retry_calls(monkeypatch)
+
+    solver._run(1)
+
+    assert events == [
+        ("cleanup", None),
+        ("attempt", None, None),
+        ("cleanup", None),
+        ("attempt", "cpu", None),
+    ]
 
 
 def test_two_ooms_propagate(monkeypatch):
