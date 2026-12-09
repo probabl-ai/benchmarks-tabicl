@@ -47,12 +47,12 @@
   # - "Simulated[n_test_samples=32]"
 
 # solver:
-  # Full solver grid: n_estimators x kv_cache x offload_mode = 4 x 2 x 4 = 32
+  # Full solver grid: n_estimators x kv_cache x offload_mode = 4 x 3 x 1 = 12
   # configs per dataset. Override subsets from the CLI for faster iteration.
   # - TabICL-Classifier
   # - TabICL-Regressor
   # Example subsets:
-  #   - "TabICL-Classifier[n_estimators=[1,8],kv_cache=False,offload_mode=auto]"
+  #   - "TabICL-Classifier[n_estimators=[1,8],kv_cache=False,offload_mode=None]"
   #   - "TabICL-Regressor[device=cpu]"   # force CPU on a GPU machine
 
 # Fix the random seed for reproducible splits:
