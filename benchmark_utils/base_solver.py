@@ -262,11 +262,12 @@ class BaseTabICLSolver(BaseSolver):
 
         Drops the fitted estimator (with its KV cache, which lives on the
         device) and the simulated reserve tensor, then calls the module-level
-        ``cleanup_before_run`` (gc + synchronize + ``empty_cache``). It runs at
-        the start and in the ``finally`` of every ``run``, and at the end of
-        ``warm_up``: benchopt keeps every solver instance alive for the whole
-        invocation, so whatever a cell still references stays charged to the
-        driver and would shrink the budget measured by the next one.
+        ``cleanup_before_run`` (gc, host-cache release, synchronize and
+        ``empty_cache``). It runs at the start and in the ``finally`` of every
+        ``run``, and at the end of ``warm_up``: benchopt keeps every solver
+        instance alive for the whole invocation, so whatever a cell still
+        references stays charged to the driver and would shrink the budget
+        measured by the next one.
         """
         self.estimator = None
         self._vram_reserve = None

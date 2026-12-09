@@ -25,9 +25,10 @@ separately.
 
 ``cleanup_before_run(device)`` should be called *before*
 ``ResourceTracker.start`` to release any leftover state from prior runs:
-always ``gc.collect()``, plus ``synchronize`` + ``empty_cache`` on the
-matching accelerator backend (cuda/mps/xpu) when available. CPU has no
-torch-level allocator cache to clear, so only the gc runs.
+always ``gc.collect()`` and a release of the cached pinned host blocks, plus
+``synchronize`` + ``empty_cache`` on the matching accelerator backend
+(cuda/mps/xpu) when available. CPU has no torch-level allocator cache, so the
+collection and the host-cache release are all it needs.
 
 ``torch`` is imported defensively: the benchmark runs on CPU-only machines
 too, and the `Objective` (which calls ``get_gpu_info``) must stay importable
@@ -157,20 +158,29 @@ def cleanup_before_run(device="cpu"):
     """Release leftover state so the memory baseline is clean before tracking.
 
     Always forces Python garbage collection (reclaims dead tensor refs on
-    any device). For accelerator backends (cuda/mps/xpu) also synchronizes
-    the device and empties its caching allocator back to the driver — the
-    same API exists on ``torch.cuda``, ``torch.mps`` and ``torch.xpu``.
+    any device) and frees the cached pinned host blocks back to the
+    operating system: offloaded tensors are staged in those blocks, and the
+    device-side ``empty_cache`` leaves them in place. For accelerator
+    backends (cuda/mps/xpu) it also synchronizes the device and empties its
+    caching allocator back to the driver — the same API exists on
+    ``torch.cuda``, ``torch.mps`` and ``torch.xpu``.
 
     Parameters
     ----------
     device : str, default "cpu"
-        The device the solver will run on. "cpu" only does ``gc.collect()``
-        (there is no torch-level CPU allocator cache to clear).
+        The device the solver will run on. "cpu" does the collection and the
+        host-cache release, and stops there (there is no torch-level CPU
+        allocator cache to clear).
     """
     import gc
 
     gc.collect()
-    if not _HAS_TORCH or device == "cpu":
+    if not _HAS_TORCH:
+        return
+    # Cached pinned host blocks live in a host allocator that the device
+    # ``empty_cache`` below does not touch.
+    torch.accelerator.memory.empty_host_cache()
+    if device == "cpu":
         return
     backend = getattr(torch, device, None)
     if backend is None or not hasattr(backend, "is_available"):
