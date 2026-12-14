@@ -7,14 +7,15 @@ results and its instructions. To add a benchmark, add a folder.
 
 ## Entries
 
-### `benchopt/` — walltime and memory at library defaults
+### `benchopt/` — walltime and memory across sizes, solver settings and hardware
 
 A [benchopt](https://benchopt.github.io/) benchmark measuring execution
 walltime and peak RAM/VRAM of `TabICLClassifier` and `TabICLRegressor` on
-simulated classification and regression problems, across dataset sizes and
-hardware. It carries the grids behind the compute-time figures of the TabICL
-documentation, the consolidated CSV of the published study, and the scripts
-that render the figures.
+simulated classification and regression problems, over a grid of dataset
+sizes, ensemble and cache settings, offload modes, and CPU or GPU hardware. It
+carries the grids behind the compute-time figures of the TabICL documentation,
+the consolidated CSV of the published study, and the scripts that render the
+figures.
 
 Setup, run and results: [`benchopt/README.md`](benchopt/README.md).
 

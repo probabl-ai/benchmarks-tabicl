@@ -6,9 +6,9 @@ Benchopt benchmark measuring **execution walltime and memory footprint** of
 
 This directory is the benchopt entry of the repository's benchmark catalogue.
 [benchopt](https://benchopt.github.io/) takes the benchmark directory as its
-argument, so every command below runs from the repository root and names
-`benchopt/`. Paths inside the benchmark, and the files it writes, stay
-relative to this directory.
+argument, so the commands below run from the repository root and name
+`benchopt/`. Each command names the files it reads and writes relative to the
+repository root.
 
 Benchopt takes the benchmark's name from the `url` declared in `objective.py`,
 so every run records `benchmark_name = tabicl-benchmarks`. The rest of the
@@ -144,10 +144,13 @@ Notes:
 ### `display/gallery_figures.py` — gallery figures
 
 Builds the three Plotly figures (KV cache timing, KV cache VRAM, offload
-comparison) from a consolidated `results.csv`:
+comparison) from a consolidated `results.csv`. The script imports its sibling
+`consolidate_result_csv` from this directory, so `PYTHONPATH=benchopt` puts
+that directory on the import path:
 
 ```bash
-python benchopt/display/gallery_figures.py --csv benchopt/results/results.csv \
+PYTHONPATH=benchopt python benchopt/display/gallery_figures.py \
+    --csv benchopt/results/results.csv \
     --out benchopt/display/gallery_figures
 # -> benchopt/display/gallery_figures/fig{1,2,3}_*.html
 ```
@@ -162,7 +165,10 @@ dark palette in a browser). The gallery-embed mode always writes both themes
 and both layouts:
 
 ```bash
-python benchopt/display/gallery_figures.py --gallery-html
+PYTHONPATH=benchopt python benchopt/display/gallery_figures.py \
+    --csv benchopt/results/results.csv \
+    --out benchopt/display/gallery_figures \
+    --gallery-html
 # -> benchopt/display/gallery_figures/embed/fig{1,2,3}_*.html
 ```
 
