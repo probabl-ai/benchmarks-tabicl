@@ -1,8 +1,18 @@
-# benchmarks-tabicl
+# benchopt: TabICL walltime and memory
 
 Benchopt benchmark measuring **execution walltime and memory footprint** of
 [TabICL](https://tabicl.readthedocs.io) classifiers and regressors across
 **dataset sizes and hardware**.
+
+This directory is the benchopt entry of the repository's benchmark catalogue.
+[benchopt](https://benchopt.github.io/) takes the benchmark directory as its
+argument, so every command below runs from the repository root and names
+`benchopt/`. Paths inside the benchmark, and the files it writes, stay
+relative to this directory.
+
+Benchopt takes the benchmark's name from the `url` declared in `objective.py`,
+so every run records `benchmark_name = tabicl-benchmarks`. The rest of the
+recorded provenance does not depend on where the benchmark directory sits.
 
 It records, per `(dataset, solver, parameters, repetition)` cell:
 
@@ -30,6 +40,8 @@ It records, per `(dataset, solver, parameters, repetition)` cell:
 
 ## Structure
 
+Files in this directory:
+
 ```
 objective.py              # what is scored: timings, RAM/VRAM, accuracy/RMSE
 datasets/simulated.py      # synthetic classification/regression grids
@@ -41,37 +53,38 @@ config_run.yml             # example run configuration
 test_config.py
 display/gallery_figures.py # Plotly figures for the sphinx gallery
 consolidate_result_csv.py  # parquet → CSV consolidation + Google Sheets sync
+results/results.csv        # consolidated CSV of the published compute-time study
 ```
 
 ## Install
 
 ```bash
 # Into the current env (needs torch; on a GPU machine use a CUDA torch build):
-benchopt install .
+benchopt install benchopt/
 
 # Or into an isolated conda env pinned to python 3.12 (recommended on shared
 # GPU boxes):
-benchopt install . -e
-benchopt run . -e
+benchopt install benchopt/ -e
+benchopt run benchopt/ -e
 ```
 
 Download the TabICL checkpoint once (it is cached afterwards):
 
 ```bash
-benchopt prepare .          # runs Dataset.prepare (no-op for Simulated)
+benchopt prepare benchopt/     # runs Dataset.prepare (no-op for Simulated)
 ```
 
 ## Run
 
 ```bash
 # Smoke test on the tiny test config:
-benchopt run . -d Simulated -s TabICL-Classifier -n 1
+benchopt run benchopt/ -d Simulated -s TabICL-Classifier -n 1
 
 # Full grid (both tasks, the default size ladder, 3 repetitions):
-benchopt run . --config config_run.yml
+benchopt run benchopt/ --config benchopt/config_run.yml
 
 # Restrict to one size and force CPU to compare hardware on the same machine:
-benchopt run . \
+benchopt run benchopt/ \
     -d "Simulated[n_samples=5000,n_features=50,task=classification]" \
     -s "TabICL-Classifier[device=cpu]"
 ```
@@ -83,9 +96,9 @@ Each run is self-contained: the result parquet carries its own provenance
 several machines:
 
 ```bash
-# Collect all parquets in outputs/, then:
-benchopt merge --keep all      # keep every machine's rows (compare hardware)
-benchopt plot                  # regenerate the dashboard
+# All parquets collect in benchopt/outputs/, then:
+benchopt merge --keep all benchopt/   # keep every machine's rows
+benchopt plot benchopt/               # regenerate the dashboard
 ```
 
 Use `--keep all` (not the default `last`) so identical configs run on
@@ -93,13 +106,15 @@ different machines are not collapsed.
 
 ### `run.sh` — the focused gallery grid
 
-`run.sh` is a convenience script that runs the three-command grid used to
-produce the gallery figures (`display/gallery_figures.py`). All runs are
-classification-only, `n_classes=10`, `n_jobs=4`, `n_repeat=3` (averaged).
+`benchopt/run.sh` is a convenience script that runs the three-command grid used
+to produce the gallery figures (`benchopt/display/gallery_figures.py`). It
+changes into the benchmark directory itself, so it runs from anywhere. All
+runs are classification-only, `n_classes=10`, `n_jobs=4`, `n_repeat=3`
+(averaged).
 
 ```bash
-./run.sh                       # uses the default scratch dir
-SCRATCH_DIR=/scratch/tabicl ./run.sh   # override the disk-offload scratch dir
+./benchopt/run.sh                       # uses the default scratch dir
+SCRATCH_DIR=/scratch/tabicl ./benchopt/run.sh   # override the disk-offload scratch dir
 ```
 
 | Command | What it sweeps | Cells (×3 reps) |
@@ -108,11 +123,12 @@ SCRATCH_DIR=/scratch/tabicl ./run.sh   # override the disk-offload scratch dir
 | **B — offload (GPU+CPU)** | `n_train ∈ {2000,4000}`, `n_features=200`, `n_test=200`, `n_est=4`, `kv=False`; GPU `offload ∈ {gpu,cpu,disk}` + CPU `offload ∈ {cpu,disk}` | 30 |
 | **C — offload at large n_test (GPU)** | `n_train ∈ {2000,4000,8000}`, `n_features=200`, `n_test=10000`, `n_est=4`, `kv=False`; GPU `offload ∈ {gpu,cpu,disk}` | 27 |
 
-**Total: 1047 runs, ~45-75 min on a single L4.** Outputs land in `outputs/`
-as `benchopt_run_<timestamp>.parquet` (one per command). Consolidate with:
+**Total: 1047 runs, ~45-75 min on a single L4.** Outputs land in
+`benchopt/outputs/` as `benchopt_run_<timestamp>.parquet` (one per command).
+Consolidate with:
 
 ```bash
-python consolidate_result_csv.py outputs/benchopt_run_*.parquet \
+python benchopt/consolidate_result_csv.py benchopt/outputs/benchopt_run_*.parquet \
     --sync-to-gspread \
     --gspread-url "https://docs.google.com/spreadsheets/d/..." \
     --gspread-auth-key .gspread-service-account-key/tabicl-benchmarks-*.json
@@ -131,9 +147,9 @@ Builds the three Plotly figures (KV cache timing, KV cache VRAM, offload
 comparison) from a consolidated `results.csv`:
 
 ```bash
-python display/gallery_figures.py --csv results/results.csv \
-    --out display/gallery_figures
-# -> display/gallery_figures/fig{1,2,3}_*.html
+python benchopt/display/gallery_figures.py --csv benchopt/results/results.csv \
+    --out benchopt/display/gallery_figures
+# -> benchopt/display/gallery_figures/fig{1,2,3}_*.html
 ```
 
 Every figure is rendered once per colour theme (`theme="light"` / `"dark"`),
@@ -146,8 +162,8 @@ dark palette in a browser). The gallery-embed mode always writes both themes
 and both layouts:
 
 ```bash
-python display/gallery_figures.py --gallery-html
-# -> display/gallery_figures/embed/fig{1,2,3}_*.html
+python benchopt/display/gallery_figures.py --gallery-html
+# -> benchopt/display/gallery_figures/embed/fig{1,2,3}_*.html
 ```
 
 Each embed file holds four pre-rendered variants wrapped in
@@ -160,13 +176,14 @@ comparison (`--compare-csv`) mode.
 
 ## Results
 
-Results land in `outputs/` as `benchopt_run_<timestamp>.parquet` plus an HTML
-dashboard. Inspect in Python:
+Results land in `benchopt/outputs/` as `benchopt_run_<timestamp>.parquet` plus
+an HTML dashboard. The consolidated CSV of the published compute-time study is
+`benchopt/results/results.csv`. Inspect a run in Python:
 
 ```python
 from benchopt.results import read_results
 
-df = read_results("outputs/benchopt_run_*.parquet")
+df = read_results("benchopt/outputs/benchopt_run_*.parquet")
 # Final point per (dataset, solver, repetition):
 final = (
     df.sort_values("stop_val")
