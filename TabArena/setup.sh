@@ -10,8 +10,8 @@
 # build with no git metadata is refused here because a run has to name the commit that
 # produced it.
 #
-# uv only. The environment lives on the same volume as the uv cache so uv hardlinks the
-# packages instead of copying them, and the repository's `.venv` is a symlink to it.
+# uv only. The environment lives on the same volume as the uv cache, so uv hardlinks the
+# packages and the volume holds one copy; the repository's `.venv` is a symlink to it.
 
 set -euo pipefail
 

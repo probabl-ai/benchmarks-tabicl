@@ -106,9 +106,13 @@ and they carry no relation to the leaderboard.
 
 ## Attribution
 
-Every run writes `outputs/<run_id>/manifest.json` before its first experiment, where
-`run_id = <variant>-<tabicl_commit12>` (for example `tabiclv2-1a2b3c4d5e6f`). Two builds of the
-same version number therefore land in different directories, and two runs are diffable by path.
+A protocol run (`reproduce` or `rerun`) writes `outputs/<run_id>/manifest.json` before its
+first experiment, where `run_id = <variant>-<tabicl_commit12>` (for example
+`tabiclv2-1a2b3c4d5e6f`). Two builds of the same version number therefore land in different
+directories, and two runs are diffable by path. The wiring-proof runs name their directory
+`outputs/stub-<variant>` for a dataset run and `outputs/stub-<variant>-offline` for an
+`--offline` run, write their own `manifest.json` inside it, and keep that name across
+rebuilds.
 
 The manifest records the `tabicl` version, its 12-character commit, the source `setup.sh`
 installed it from, the installed `autogluon` and `torch` versions and the CUDA availability, the

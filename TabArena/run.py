@@ -446,9 +446,8 @@ def mode_stub(args: argparse.Namespace) -> int:
 
     # The raw results.pkl files the runner wrote, turned into results the arena
     # can score. ``from_path_raw`` groups by method directory, so the reference
-    # method stays separate. ``backend="native"`` runs the pass in this process:
-    # no Ray cluster, no worker processes holding a second copy of the library,
-    # which is what keeps the proof cheap.
+    # method stays separate. ``backend="native"`` runs the pass in this process with
+    # one copy of the library loaded, which keeps the proof cheap.
     end_to_end = EndToEnd.from_path_raw(
         path_raw=run_dir / "raw",
         task_metadata=collection,
@@ -536,7 +535,7 @@ def build_parser() -> argparse.ArgumentParser:
     stub.add_argument(
         "--offline",
         action="store_true",
-        help="use the built-in synthetic task instead of a TabArena-lite dataset",
+        help="run the built-in synthetic task and ignore the dataset",
     )
     stub.set_defaults(func=mode_stub)
 

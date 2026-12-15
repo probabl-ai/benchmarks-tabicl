@@ -1,9 +1,9 @@
 """The TabICL entries our runs drive, defined against the harness checkout.
 
-The published TabICL entries already run their frozen default configuration, so
-reproduction is a run rather than a new experiment. Each class here subclasses the
-harness's model and only renames it: a run of ours therefore registers beside the
-official leaderboard entry instead of colliding with it, and the leaderboard shows both.
+The published TabICL entries run their frozen default configuration, so reproducing
+one is a run of the library defaults. Each class here subclasses the harness's model
+and renames it, so a run of ours registers as its own leaderboard entry beside the
+official one.
 """
 
 from __future__ import annotations
