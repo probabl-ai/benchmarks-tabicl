@@ -161,6 +161,11 @@ stops on the first disagreement, printing both values; a matching manifest lets 
 and reuse the directory. `python TabArena/run.py provenance --check RUN_ID` runs the same
 comparison alone.
 
+The harness field is bound to the checkout: `setup.sh` leaves the pinned harness in
+`TabArena/harness`, and a run directory is re-checkable on a machine that holds that checkout.
+Checking a copy of the branch that carries no `harness/` reports `harness_commit` as the
+disagreement, printing the manifest's commit beside `installed=None`.
+
 ### Which build produced which numbers
 
 The published numbers in `contexts/tabarena/golden/leaderboard_lite.csv` are TabArena's, produced
