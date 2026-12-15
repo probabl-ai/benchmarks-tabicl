@@ -141,26 +141,49 @@ def _git_root(start: Path) -> Path | None:
     return None
 
 
-def _installed_source(dist_name: str) -> str | None:
-    """Read the install source (wheel path, URL or git ref) from ``direct_url.json``."""
+def _direct_url(dist_name: str) -> dict:
+    """Read a distribution's PEP 610 ``direct_url.json``, or an empty record.
+
+    An install from a directory or a wheel records the ``file://`` URL it came from.
+    An install from a git reference records the repository URL and puts the commit in
+    ``vcs_info``; nothing is copied into ``site-packages`` to hold that commit.
+    """
     try:
         text = importlib.metadata.distribution(dist_name).read_text("direct_url.json")
     except importlib.metadata.PackageNotFoundError:
-        return None
+        return {}
     if not text:
+        return {}
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _installed_source(dist_name: str) -> str | None:
+    """Return the URL a distribution was installed from."""
+    url = _direct_url(dist_name).get("url")
+    return url if isinstance(url, str) else None
+
+
+def _installed_vcs_commit(dist_name: str) -> str | None:
+    """Return the commit a git-reference install records, or None."""
+    vcs_info = _direct_url(dist_name).get("vcs_info")
+    if not isinstance(vcs_info, dict):
         return None
-    data = json.loads(text)
-    if "url" in data:
-        return data["url"]
-    return None
+    commit = vcs_info.get("commit_id")
+    return commit if isinstance(commit, str) and commit else None
 
 
 def tabicl_build() -> dict:
     """Identify the installed ``tabicl`` build at commit granularity.
 
-    The version string alone cannot separate two builds of one release, so the
-    commit is read with ``git rev-parse`` inside the installed tree. A build
-    installed from a wheel carries no git metadata and reports ``commit: None``.
+    The version string alone cannot separate two builds of one release, so the commit
+    comes from whichever git metadata the install carries: ``vcs_info.commit_id`` when
+    the build came from a git reference, and ``git rev-parse`` inside the tree when it
+    came from a checkout. A wheel carries neither and reports ``commit: None``, which
+    stops a run before its first experiment.
     """
     try:
         version = importlib.metadata.version("tabicl")
@@ -173,12 +196,13 @@ def tabicl_build() -> dict:
             "dirty": None,
         }
     package_dir = _package_dir("tabicl")
-    commit = None
+    commit = _installed_vcs_commit("tabicl")
     dirty = None
     if package_dir is not None:
         root = _git_root(package_dir)
         if root is not None:
-            commit = _git_stdout(["rev-parse", "HEAD"], root)
+            if commit is None:
+                commit = _git_stdout(["rev-parse", "HEAD"], root)
             status = _git_stdout(["status", "--porcelain"], root)
             dirty = bool(status)
     return {
@@ -264,18 +288,75 @@ def run_id_for(variant: str, record: dict, model: str = "tabicl") -> str:
 
 
 def source_url(source: str) -> str:
-    """Normalise an install source to the URL form ``direct_url.json`` records."""
+    """Normalise an install source to the URL form ``direct_url.json`` records.
+
+    A directory resolves to the ``file://`` URL a local install records. A git
+    reference such as ``git+https://host/repo@<ref>`` reduces to its repository URL,
+    because the record holds the repository and keeps the reference in ``vcs_info``.
+    """
+    if source.startswith("git+"):
+        repository, _, ref = source[4:].rpartition("@")
+        if repository and ref and "/" not in ref:
+            return repository
+        return source[4:]
     path = Path(source)
     if path.exists():
         return "file://" + str(path.resolve())
     return source
 
 
+def _git_ref(source: str) -> str | None:
+    """Return the revision of a ``git+<url>@<ref>`` source, or None."""
+    if not source.startswith("git+"):
+        return None
+    _, _, ref = source[4:].rpartition("@")
+    if ref and "/" not in ref:
+        return ref
+    return None
+
+
+def _is_commit_prefix(text: str) -> bool:
+    """Return True when ``text`` reads as a full or abbreviated commit id."""
+    return 7 <= len(text) <= 40 and all(
+        char in "0123456789abcdef" for char in text.lower()
+    )
+
+
+def _url_key(url: str) -> str:
+    """Reduce a URL to the form that ignores a trailing slash or ``.git`` suffix."""
+    key = url.rstrip("/")
+    if key.endswith(".git"):
+        key = key[: -len(".git")]
+    return key
+
+
+def source_mismatch(source: str, record: dict) -> str | None:
+    """Explain how the installed build differs from ``source``, or return None.
+
+    The recorded source is the repository or directory URL alone, so it is compared
+    with a trailing ``.git`` ignored. A reference that reads as a commit id is checked
+    against the installed commit too, which is what separates two builds installed
+    from one repository URL.
+    """
+    installed = record["tabicl_source"] or ""
+    expected = source_url(source)
+    if _url_key(installed) != _url_key(expected):
+        return f"the installed tabicl build came from {installed}, not from {expected}"
+    ref = _git_ref(source)
+    commit = record["tabicl_commit"] or ""
+    if ref and _is_commit_prefix(ref) and ref[: len(commit)] != commit[: len(ref)]:
+        return (
+            f"the installed tabicl build is at commit {record['tabicl_commit']}, "
+            f"not at {ref}"
+        )
+    return None
+
+
 def _read_manifest(run_dir: Path) -> dict:
     return json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
 
 
-def check_build(run_dir: Path, record: dict) -> bool:
+def check_build(run_dir: Path, record: dict, *, starting_run: bool = False) -> bool:
     """Compare a run's manifest with the installed build, field by field.
 
     Prints one line per disagreement and returns False when any field differs, so a
@@ -283,6 +364,11 @@ def check_build(run_dir: Path, record: dict) -> bool:
     directory is keyed by a 12-character commit: without it, a manifest left behind by
     an earlier build, or restored beside a new one, would silently claim provenance it
     does not have.
+
+    ``starting_run`` says which question the caller asks. A run asks whether it may
+    start, and its failure line says the run was not started. ``provenance --check``
+    asks the same of a run that already finished, so its failure line stops at the
+    disagreement.
     """
     manifest_path = run_dir / "manifest.json"
     try:
@@ -298,10 +384,11 @@ def check_build(run_dir: Path, record: dict) -> bool:
                 f"  {field}: manifest={manifest.get(field)!r} "
                 f"installed={record.get(field)!r}"
             )
-        print(
+        verdict = (
             "provenance check: FAILED - the manifest does not describe the "
-            "installed build; the run was not started"
+            "installed build"
         )
+        print(f"{verdict}; the run was not started" if starting_run else verdict)
         return False
     print(
         "provenance check: OK - the manifest matches the installed tabicl "
@@ -333,7 +420,7 @@ def start_run(run_dir: Path, record: dict) -> bool:
     run_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = run_dir / "manifest.json"
     if manifest_path.exists():
-        if not check_build(run_dir, record):
+        if not check_build(run_dir, record, starting_run=True):
             return False
         if not check_run_identity(run_dir, record):
             return False
@@ -783,12 +870,9 @@ def _protocol_mode(args: argparse.Namespace, source: str | None = None) -> int:
     )
 
     if source is not None:
-        expected = source_url(source)
-        if record["tabicl_source"] != expected:
-            print(
-                f"the installed tabicl build came from {record['tabicl_source']}, "
-                f"not from {expected}"
-            )
+        problem = source_mismatch(source, record)
+        if problem is not None:
+            print(problem)
             print(f"install it first: ./TabArena/setup.sh --tabicl {source}")
             return 1
 
@@ -1052,7 +1136,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--tabicl",
         required=True,
         metavar="SOURCE",
-        help="wheel path, checkout path or git ref setup.sh installed",
+        help=(
+            "the source setup.sh installed tabicl from: a checkout path, a wheel, "
+            "or a git reference such as git+https://github.com/soda-inria/tabicl@<ref>"
+        ),
     )
     add_protocol_options(rerun)
     rerun.set_defaults(func=mode_rerun)

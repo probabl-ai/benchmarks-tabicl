@@ -6,9 +6,9 @@
 #
 # <source> is anything `uv pip install` accepts: a checkout path, a wheel, or a git
 # reference such as `git+https://github.com/soda-inria/tabicl@<ref>`. A checkout path is
-# installed editable, which keeps its git metadata available to `run.py provenance`; a
-# build with no git metadata is refused here because a run has to name the commit that
-# produced it.
+# installed editable, which keeps its git metadata reachable, and a git reference records
+# its commit in `direct_url.json`; a wheel records neither and is refused here, because a
+# run has to name the commit that produced it.
 #
 # uv only. The environment lives on the same volume as the uv cache, so uv hardlinks the
 # packages and the volume holds one copy; the repository's `.venv` is a symlink to it.

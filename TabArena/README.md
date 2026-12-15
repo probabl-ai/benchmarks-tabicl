@@ -57,8 +57,9 @@ source.
 `setup.sh` pins the harness checkout to `b43f4990856110825842ad238f8f0274f456ef21` and installs
 `packages/tabarena[benchmark]` with `--prerelease=allow`, which is what resolves the AutoGluon
 pre-release the harness depends on. A `tabicl` source installed from a checkout path goes in
-editable, so its git metadata stays reachable; a build without git metadata is refused, because
-a run could not name its commit.
+editable, so its git metadata stays reachable, and a git reference records its repository and
+its commit in the distribution's `direct_url.json`. A wheel records neither, and is refused,
+because a run cannot name the commit that produced it.
 
 ## Running
 
@@ -145,8 +146,14 @@ manifest there.
 The manifest records the `tabicl` version, its 12-character commit, the source `setup.sh`
 installed it from, the installed `autogluon` and `torch` versions and the CUDA availability, the
 harness commit, the subset, the variant, the model, the dataset, an ISO 8601 UTC timestamp, and
-the hostname. The commit is read with `git rev-parse` inside the installed package's tree;
+the hostname. The commit comes from `vcs_info.commit_id` when the build was installed from a git
+reference, and from `git rev-parse` inside the package's tree when it came from a checkout;
 `tabicl_worktree_dirty` records whether that tree carried uncommitted changes.
+
+`rerun --tabicl SOURCE` compares the installed build against `SOURCE` before it starts. The
+comparison is the source URL that `direct_url.json` records, which is the repository URL for a
+git reference; when `SOURCE` names its revision by commit id, the installed commit is compared
+too, so two builds installed from one repository are told apart.
 
 The provenance gate is the reason a run can be trusted at all. When a run directory already
 exists, the entry point compares the manifest's build fields against the installed build and
@@ -160,8 +167,10 @@ The published numbers in `contexts/tabarena/golden/leaderboard_lite.csv` are Tab
 by their runs on their hardware; the file names the method and the published suite, and the
 `tabicl` library commit behind each entry is not part of the golden. Any run of this folder
 records its own commit in its manifest, so a number produced here is read against the published
-reference together with the build that produced it. The repository's own evidence contains no
-measured TabICL number: the runs committed or quoted from this folder are stub wiring proofs.
+reference together with the build that produced it. The branch carries the code and the
+instructions rather than the runs: `outputs/` is git-ignored, so a run directory, its manifest
+included, lives on the machine that produced it, and no measured TabICL number is part of the
+branch.
 
 ## What is not comparable
 
