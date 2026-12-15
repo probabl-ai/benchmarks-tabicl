@@ -1,0 +1,10 @@
+# The pinned harness checkout: cloned by setup.sh at the commit run.py pins.
+harness/
+
+# Run artefacts. Every run directory carries its own manifest.json, and a run is
+# rebuilt rather than tracked.
+outputs/*
+!outputs/.gitkeep
+
+__pycache__/
+*.pyc
