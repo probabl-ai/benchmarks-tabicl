@@ -6,5 +6,9 @@ harness/
 outputs/*
 !outputs/.gitkeep
 
+# AutoGluon drops its model directories under the working directory. The run modes
+# write theirs inside outputs/; this entry covers a command run from inside TabArena/.
+AutogluonModels/
+
 __pycache__/
 *.pyc

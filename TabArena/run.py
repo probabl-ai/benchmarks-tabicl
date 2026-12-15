@@ -26,6 +26,7 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -222,7 +223,9 @@ def mode_provenance(args: argparse.Namespace) -> int:
 def mode_selftest(args: argparse.Namespace) -> int:
     """Check what a run depends on, without fitting TabICL or touching the network.
 
-    Each check prints one line; the exit code is 0 only when every check passes.
+    Each check prints one line; the exit code is 0 only when every check passes. The
+    check writes nothing to the checkout: the stub is built inside a temporary
+    directory, so the command is safe to repeat from any working directory.
     """
     failures: list[str] = []
 
@@ -274,7 +277,16 @@ def mode_selftest(args: argparse.Namespace) -> int:
     try:
         from stub_model import TabICLStub
 
-        stub = TabICLStub()
+        # An AutoGluon model creates its own directory under the current directory when
+        # it is constructed. Building it inside a temporary directory keeps this check
+        # from writing into the checkout, wherever it is invoked from.
+        previous_dir = Path.cwd()
+        with tempfile.TemporaryDirectory() as scratch:
+            os.chdir(scratch)
+            try:
+                stub = TabICLStub()
+            finally:
+                os.chdir(previous_dir)
         check(
             "stub model constructs",
             stub.ag_name == "TabICLStub"
