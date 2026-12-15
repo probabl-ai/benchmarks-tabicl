@@ -2,18 +2,23 @@
 
 Every mode runs from this file so a run's options travel with it:
 
-    python TabArena/run.py provenance [--json] [--write DIR]
+    python TabArena/run.py provenance [--json] [--write DIR] [--check RUN_ID]
     python TabArena/run.py selftest
     python TabArena/run.py stub [--dataset NAME]
-        [--variant tabiclv2|tabicl_gpu] [--offline]
+        [--variant tabiclv2|tabicl_gpu] [--offline] [--dry-run]
     python TabArena/run.py reproduce [--subset lite]
+        [--variant tabiclv2|tabicl_gpu] [--model tabicl|stub] [--dataset NAME]
+        [--dry-run]
     python TabArena/run.py rerun --tabicl SOURCE [--subset lite]
+        [--variant tabiclv2|tabicl_gpu] [--model tabicl|stub] [--dataset NAME]
+        [--dry-run]
     python TabArena/run.py compare RUN_ID [RUN_ID ...]
 
-``provenance``, ``selftest`` and ``stub`` are self-contained here. ``reproduce``,
-``rerun`` and ``compare`` belong to the reproduction tooling built on this folder:
-they need the harness task data and the cached baselines, and the parser only
-reserves their names and options.
+``provenance``, ``selftest`` and ``stub`` are self-contained here. ``reproduce`` and
+``rerun`` execute the published protocol on the installed ``tabicl`` build and write
+their manifest before the first experiment; ``compare`` reads finished runs and the
+published reference. ``--model stub`` runs the deterministic stub through the same
+protocol path, which is how the wiring is proved on a machine that cannot fit TabICL.
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ import socket
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -53,8 +58,50 @@ MANIFEST_KEYS = (
     "harness_commit",
     "subset",
     "variant",
+    "model",
+    "dataset",
+    "result_prefix",
     "timestamp",
     "host",
+)
+
+#: Fields that identify the build a run executes. A run refuses to start when its
+#: manifest and the installed environment disagree on any of them.
+BUILD_FIELDS = (
+    "tabicl_version",
+    "tabicl_commit",
+    "tabicl_source",
+    "autogluon_version",
+    "torch_version",
+    "cuda_available",
+    "harness_commit",
+)
+
+#: Fields that identify what a run computes. A finished run directory is reused only
+#: when these agree with the request.
+RUN_FIELDS = ("subset", "variant", "model", "dataset")
+
+#: The model ``--model`` values: the published TabICL entry, or the wiring-proof stub.
+MODELS = ("tabicl", "stub")
+
+#: Row prefix a run gives its own results, so its rows stay apart from the baselines.
+RESULT_PREFIX = {"tabicl": "[repro] ", "stub": "[stub] "}
+
+#: The published leaderboard row each variant is read against.
+PUBLISHED_METHOD = {
+    "tabiclv2": "TABICLV2 (default)",
+    "tabicl_gpu": "TABICL_GPU (default)",
+}
+
+GOLDEN_DIR = (
+    HARNESS_DIR
+    / "packages"
+    / "tabarena"
+    / "src"
+    / "tabarena"
+    / "contexts"
+    / "tabarena"
+    / "golden"
 )
 
 
@@ -160,7 +207,13 @@ def _torch_state() -> tuple[str | None, bool | None]:
     return version, bool(torch.cuda.is_available())
 
 
-def provenance_record(*, subset: str | None = None, variant: str | None = None) -> dict:
+def provenance_record(
+    *,
+    subset: str | None = None,
+    variant: str | None = None,
+    model: str | None = None,
+    dataset: str | None = None,
+) -> dict:
     """Build the manifest record for a run of this folder."""
     build = tabicl_build()
     torch_version, cuda_available = _torch_state()
@@ -182,14 +235,23 @@ def provenance_record(*, subset: str | None = None, variant: str | None = None) 
         "harness_pin": HARNESS_COMMIT,
         "subset": subset,
         "variant": variant,
-        "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "model": model,
+        "dataset": dataset,
+        "result_prefix": RESULT_PREFIX.get(model) if model else None,
+        "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
         "host": socket.gethostname(),
     }
     return record
 
 
-def run_id_for(variant: str, record: dict) -> str:
-    """Name a run directory after the model variant and the tabicl commit it ran on."""
+def run_id_for(variant: str, record: dict, model: str = "tabicl") -> str:
+    """Name a run directory after the model, the variant and the tabicl commit.
+
+    A protocol run is ``<variant>-<tabicl_commit12>``; a wiring-proof run of the stub
+    keeps the ``stub-`` prefix of the standalone stub mode so it can never be read as
+    a protocol result. Two builds of the same version number land in different
+    directories because the commit differs.
+    """
     commit = record["tabicl_commit"]
     if commit is None:
         raise SystemExit(
@@ -197,12 +259,115 @@ def run_id_for(variant: str, record: dict) -> str:
             "cannot be attributed to a commit; reinstall it with "
             "TabArena/setup.sh --tabicl <checkout>",
         )
-    return f"{variant}-{commit}"
+    prefix = "stub-" if model == "stub" else ""
+    return f"{prefix}{variant}-{commit}"
+
+
+def source_url(source: str) -> str:
+    """Normalise an install source to the URL form ``direct_url.json`` records."""
+    path = Path(source)
+    if path.exists():
+        return "file://" + str(path.resolve())
+    return source
+
+
+def _read_manifest(run_dir: Path) -> dict:
+    return json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+
+
+def check_build(run_dir: Path, record: dict) -> bool:
+    """Compare a run's manifest with the installed build, field by field.
+
+    Prints one line per disagreement and returns False when any field differs, so a
+    caller can stop before touching the run directory. The check exists because a run
+    directory is keyed by a 12-character commit: without it, a manifest left behind by
+    an earlier build, or restored beside a new one, would silently claim provenance it
+    does not have.
+    """
+    manifest_path = run_dir / "manifest.json"
+    try:
+        manifest = _read_manifest(run_dir)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"provenance check: cannot read {manifest_path}: {exc}")
+        return False
+    differences = [f for f in BUILD_FIELDS if manifest.get(f) != record.get(f)]
+    print(f"provenance check: {manifest_path}")
+    if differences:
+        for field in differences:
+            print(
+                f"  {field}: manifest={manifest.get(field)!r} "
+                f"installed={record.get(field)!r}"
+            )
+        print(
+            "provenance check: FAILED - the manifest does not describe the "
+            "installed build; the run was not started"
+        )
+        return False
+    print(
+        "provenance check: OK - the manifest matches the installed tabicl "
+        f"{record['tabicl_version']} build at {record['tabicl_commit']}"
+    )
+    return True
+
+
+def check_run_identity(run_dir: Path, record: dict) -> bool:
+    """Check that an existing run directory was made by the same kind of run."""
+    manifest = _read_manifest(run_dir)
+    differences = [f for f in RUN_FIELDS if manifest.get(f) != record.get(f)]
+    if not differences:
+        return True
+    for field in differences:
+        print(
+            f"  {field}: run directory={manifest.get(field)!r} "
+            f"requested={record.get(field)!r}"
+        )
+    print(
+        "the run directory exists and holds a different subset, variant, model or "
+        "dataset; choose another run or remove it"
+    )
+    return False
+
+
+def start_run(run_dir: Path, record: dict) -> bool:
+    """Write the manifest before the first experiment, or verify an existing one."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    if manifest_path.exists():
+        if not check_build(run_dir, record):
+            return False
+        if not check_run_identity(run_dir, record):
+            return False
+        print(f"reusing {run_dir}; its manifest matches the installed build")
+        return True
+    manifest_path.write_text(
+        json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    print(f"manifest: {manifest_path} (written before the first experiment)")
+    return True
 
 
 def mode_provenance(args: argparse.Namespace) -> int:
-    """Print the manifest record, optionally writing it to a directory."""
-    record = provenance_record(subset=args.subset, variant=args.variant)
+    """Print the manifest record, write it to a directory, or check a run's manifest."""
+    if args.check:
+        run_dir = OUTPUTS_DIR / args.check
+        if not (run_dir / "manifest.json").exists():
+            print(f"no manifest at {run_dir / 'manifest.json'}")
+            return 1
+        manifest = _read_manifest(run_dir)
+        record = provenance_record(
+            subset=manifest.get("subset"),
+            variant=manifest.get("variant"),
+            model=manifest.get("model"),
+            dataset=manifest.get("dataset"),
+        )
+        return 0 if check_build(run_dir, record) else 1
+
+    record = provenance_record(
+        subset=args.subset,
+        variant=args.variant,
+        model=args.model,
+        dataset=args.dataset,
+    )
     if args.json:
         print(json.dumps(record, indent=2, sort_keys=True))
     else:
@@ -407,6 +572,27 @@ def mode_stub(args: argparse.Namespace) -> int:
     variant = args.variant
     run_id = f"stub-{variant}-offline" if args.offline else f"stub-{variant}"
     run_dir = OUTPUTS_DIR / run_id
+
+    experiments = stub_experiments()
+    if args.dry_run:
+        record = provenance_record(
+            subset="synthetic" if args.offline else "lite",
+            variant=variant,
+            model="stub",
+            dataset=None if args.offline else args.dataset,
+        )
+        print(f"planned run id: {run_id}")
+        print("model: TabICLStub (wiring proof only)")
+        print(
+            f"tabicl: {record['tabicl_version']} at {record['tabicl_commit']} "
+            f"({record['tabicl_source']})"
+        )
+        print(f"subset: {record['subset']}")
+        print(f"dataset: {record['dataset'] or 'synthetic task built in memory'}")
+        print(f"experiments: {len(experiments)}")
+        print("nothing executed (--dry-run)")
+        return 0
+
     run_dir.mkdir(parents=True, exist_ok=True)
 
     # AutoGluon writes its own model directories under the current directory. Running
@@ -414,13 +600,15 @@ def mode_stub(args: argparse.Namespace) -> int:
     os.chdir(run_dir)
 
     record = provenance_record(
-        subset="lite" if not args.offline else "synthetic", variant=variant
+        subset="lite" if not args.offline else "synthetic",
+        variant=variant,
+        model="stub",
+        dataset=args.dataset if not args.offline else None,
     )
     (run_dir / "manifest.json").write_text(
         json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
 
-    experiments = stub_experiments()
     if args.offline:
         # The comparison stage ranks at least two methods, and a synthetic task ships no
         # baselines, so a cheap registry model joins the run as the reference entry.
@@ -482,18 +670,296 @@ def mode_stub(args: argparse.Namespace) -> int:
     return 0
 
 
-def mode_not_wired(name: str):
-    """Report that a mode belongs to the reproduction tooling this scaffold feeds."""
+def lite_datasets() -> list[str]:
+    """Return the datasets of the TabArena-lite subset, from the golden tables."""
+    import pandas as pd
 
-    def run(args: argparse.Namespace) -> int:
+    return list(pd.read_csv(GOLDEN_DIR / "datasets.csv")["dataset"])
+
+
+def smallest_lite_dataset() -> str:
+    """Return the lite dataset with the fewest rows.
+
+    The names and sizes come from the golden tables the harness ships.
+    """
+    import pandas as pd
+
+    datasets = pd.read_csv(GOLDEN_DIR / "datasets.csv")
+    return datasets.sort_values("n_rows").iloc[0]["dataset"]
+
+
+def _protocol_experiments(model: str, variant: str) -> tuple[list, str]:
+    """Return the experiments a protocol run executes and the prefix its rows carry."""
+    if model == "stub":
+        from stub_model import stub_experiments
+
+        return stub_experiments(), RESULT_PREFIX["stub"]
+    from models import repro_experiments
+
+    return repro_experiments(variant), RESULT_PREFIX["tabicl"]
+
+
+def _model_label(model: str, variant: str) -> str:
+    """Return the name a run reports for the model it drives."""
+    if model == "stub":
+        return "TabICLStub (wiring proof only)"
+    from models import variant_model_cls
+
+    return variant_model_cls(variant).ag_name
+
+
+def _print_plan(
+    run_id: str, record: dict, model: str, variant: str, experiments: list
+) -> None:
+    """Print what a protocol run would do, without building a context or fitting."""
+    datasets = [record["dataset"]] if record["dataset"] else lite_datasets()
+    print(f"planned run id: {run_id}")
+    print(f"model: {_model_label(model, variant)}")
+    print(
+        f"tabicl: {record['tabicl_version']} at {record['tabicl_commit']} "
+        f"({record['tabicl_source']})"
+    )
+    print(f"subset: {record['subset']} ({len(datasets)} dataset(s))")
+    print(f"datasets: {', '.join(datasets)}")
+    print(f"experiments: {len(experiments)}")
+    print("nothing executed (--dry-run)")
+
+
+def _run_protocol(
+    run_dir: Path,
+    experiments: list,
+    subset: str,
+    dataset: str | None,
+    prefix: str,
+):
+    """Build the jobs for the lite subset and run them in this process."""
+    from tabarena.contexts import TabArenaContext
+
+    context = TabArenaContext()
+    build_kwargs = {"dataset_names": [dataset]} if dataset else None
+    results = context.build_and_run_jobs(
+        experiments,
+        expname=str(run_dir / "raw"),
+        subset=subset,
+        build_kwargs=build_kwargs,
+        new_result_prefix=prefix,
+        debug_mode=True,
+    )
+    return context, context.task_metadata_collection, results
+
+
+def _score_protocol_run(
+    run_dir: Path, context, prefix: str, compare_subset: str | None
+) -> list[str]:
+    """Score the registered results against the baselines and keep the run's rows.
+
+    The leaderboard the harness writes stays inside the run directory, beside the
+    manifest that names the build. ``run_results.csv`` is the run's own rows, which is
+    what ``compare`` reads afterwards; keeping it small and explicit means two runs are
+    read side by side without re-scoring anything.
+    """
+    import pandas as pd
+
+    context.compare(output_dir=run_dir / "compare", subset=compare_subset, plot=False)
+    per_split = pd.read_csv(run_dir / "compare" / "results_per_split.csv")
+    own = per_split[per_split["method"].astype(str).str.startswith(prefix)]
+    own.to_csv(run_dir / "run_results.csv", index=False)
+    return [
+        f"{row.dataset} fold {row.fold} ({row.metric}): {row.metric_error}"
+        for row in own.itertuples(index=False)
+    ]
+
+
+def _protocol_mode(args: argparse.Namespace, source: str | None = None) -> int:
+    """Run the published protocol on the installed build: the shared reproduce path."""
+    dataset = args.dataset
+    if args.model == "stub" and dataset is None:
+        dataset = smallest_lite_dataset()
+    record = provenance_record(
+        subset=args.subset,
+        variant=args.variant,
+        model=args.model,
+        dataset=dataset,
+    )
+
+    if source is not None:
+        expected = source_url(source)
+        if record["tabicl_source"] != expected:
+            print(
+                f"the installed tabicl build came from {record['tabicl_source']}, "
+                f"not from {expected}"
+            )
+            print(f"install it first: ./TabArena/setup.sh --tabicl {source}")
+            return 1
+
+    run_id = run_id_for(args.variant, record, model=args.model)
+    run_dir = OUTPUTS_DIR / run_id
+    experiments, prefix = _protocol_experiments(args.model, args.variant)
+
+    if args.dry_run:
+        _print_plan(run_id, record, args.model, args.variant, experiments)
+        return 0
+
+    if not start_run(run_dir, record):
+        return 1
+
+    # AutoGluon writes its model directories under the current directory, so the run
+    # executes from its own folder and every artefact stays inside it.
+    os.chdir(run_dir)
+    context, collection, results = _run_protocol(
+        run_dir, experiments, args.subset, dataset, prefix
+    )
+    if not results:
+        print("the pipeline produced no results; the run did not complete")
+        return 1
+
+    compare_subset = None if dataset else args.subset
+    rows = _score_protocol_run(run_dir, context, prefix, compare_subset)
+
+    print(f"run id: {run_id}")
+    print(f"model: {_model_label(args.model, args.variant)}")
+    print(
+        f"tabicl: {record['tabicl_version']} at {record['tabicl_commit']} "
+        f"({record['tabicl_source']})"
+    )
+    print(f"subset: {args.subset}, dataset: {dataset or 'all'}")
+    print(f"manifest: {run_dir / 'manifest.json'}")
+    for row in rows:
+        print(f"metric_error: {row}")
+    if args.model == "stub":
+        print("stub scores prove the pipeline runs; they measure nothing")
+    print(f"results: {run_dir / 'run_results.csv'}")
+    print(f"leaderboard: {run_dir / 'compare'}")
+    return 0
+
+
+def mode_reproduce(args: argparse.Namespace) -> int:
+    """Reproduce the published entry on the build that is installed right now."""
+    return _protocol_mode(args)
+
+
+def mode_rerun(args: argparse.Namespace) -> int:
+    """Run the same protocol on a build that ``setup.sh`` installed from ``--tabicl``.
+
+    The install itself belongs to ``setup.sh``, which is the one path that replaces
+    ``tabicl``; this mode verifies that the installed build came from the named source
+    and stops otherwise, so a run never silently measures a different build.
+    """
+    return _protocol_mode(args, source=args.tabicl)
+
+
+def _published_aggregates(variants: list[str]) -> None:
+    """Print the published lite leaderboard rows the runs are read against."""
+    import pandas as pd
+
+    golden = pd.read_csv(GOLDEN_DIR / "leaderboard_lite.csv")
+    print("published lite aggregates (contexts/tabarena/golden/leaderboard_lite.csv):")
+    for variant in variants:
+        method = PUBLISHED_METHOD.get(variant)
+        if method is None:
+            continue
+        row = golden[golden["method"] == method]
+        if row.empty:
+            print(f"  {method}: no row in the golden leaderboard")
+            continue
+        row = row.iloc[0]
         print(
-            f"mode {name!r} belongs to the reproduction tooling built on this "
-            "folder: it needs the harness task data and the cached baselines, "
-            "which that tooling supplies",
+            f"  {method}: elo {row['elo']:g}  rank {row['rank']:.2f}  "
+            f"median_metric_error {row['median_metric_error']:.4f}  "
+            f"suite {row['ta_suite']}  method {row['ta_name']}"
         )
-        return 2
 
-    return run
+
+def _published_per_task(run_dir: Path, variant: str):
+    """Return the published per-task metric of one variant, scored by the harness."""
+    import pandas as pd
+
+    path = run_dir / "compare" / "results_per_split.csv"
+    method = PUBLISHED_METHOD.get(variant)
+    if not path.exists() or method is None:
+        return None
+    per_split = pd.read_csv(path)
+    rows = per_split[per_split["method"] == method]
+    if rows.empty:
+        return None
+    return rows.set_index(["dataset", "fold"])["metric_error"].rename(method)
+
+
+def mode_compare(args: argparse.Namespace) -> int:
+    """Read finished runs side by side and against the published reference."""
+    import pandas as pd
+
+    runs = []
+    for run_id in args.runs:
+        run_dir = OUTPUTS_DIR / run_id
+        manifest_path = run_dir / "manifest.json"
+        if not manifest_path.exists():
+            print(f"no manifest at {manifest_path}; {run_id} is not a finished run")
+            return 1
+        results_path = run_dir / "run_results.csv"
+        if not results_path.exists():
+            print(
+                f"{run_id} has no run_results.csv; run it again so the compare step "
+                "has the run's own rows"
+            )
+            return 1
+        runs.append(
+            (run_id, _read_manifest(run_dir), run_dir, pd.read_csv(results_path))
+        )
+
+    print("runs compared:")
+    for run_id, manifest, _, _ in runs:
+        model = _model_label(manifest.get("model") or "tabicl", manifest.get("variant"))
+        print(
+            f"  {run_id}: model={model}  "
+            f"tabicl {manifest['tabicl_version']} @ {manifest['tabicl_commit']}  "
+            f"subset={manifest['subset']}  dataset={manifest['dataset'] or 'all'}"
+        )
+
+    table = None
+    for run_id, _, _, frame in runs:
+        series = frame.set_index(["dataset", "fold"])["metric_error"].rename(run_id)
+        table = series.to_frame() if table is None else table.join(series, how="outer")
+
+    variants: list[str] = []
+    for _, manifest, run_dir, _ in runs:
+        variant = manifest.get("variant")
+        if variant and variant not in variants:
+            variants.append(variant)
+        published = _published_per_task(run_dir, variant)
+        if published is not None and published.name not in table.columns:
+            table = table.join(published, how="outer")
+
+    if len(runs) == 2:
+        first, second = runs[0][0], runs[1][0]
+        table["delta"] = table[first] - table[second]
+
+    print("\nper task (metric error, lower is better):")
+    print(table.to_string())
+
+    print()
+    _published_aggregates(variants)
+
+    stub_runs = [r[1] for r in runs if r[1].get("model") == "stub"]
+    if stub_runs:
+        print(
+            "\nstub wiring proof: these rows come from a deterministic class-mean "
+            "model and measure nothing. The published columns are TabArena's numbers, "
+            "not the stub's."
+        )
+    print(
+        "\nnot comparable:"
+        "\n  - absolute elo and rank across hardware: the published run used an H200 "
+        "with 140 GB of VRAM, and TabICL's automatic offload changes behaviour below "
+        "that"
+        "\n  - anything on the full suite: this folder runs the lite subset"
+        "\n  - TabICL_GPU against TabICLv2: separate entries, separate frozen "
+        "configurations, separate published suites"
+        "\n  - any number printed by a stub run: the stub is a deterministic "
+        "class-mean model"
+        "\n  - any number produced on a laptop: the real runs belong on a GPU machine"
+    )
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -515,11 +981,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     provenance.add_argument("--write", metavar="DIR", help="write DIR/manifest.json")
     provenance.add_argument(
+        "--check",
+        metavar="RUN_ID",
+        help="check a run's manifest against the installed build",
+    )
+    provenance.add_argument(
         "--subset", default=None, help="subset the record describes"
     )
     provenance.add_argument(
         "--variant", default=None, help="variant the record describes"
     )
+    provenance.add_argument("--model", default=None, choices=list(MODELS))
+    provenance.add_argument("--dataset", default=None)
     provenance.set_defaults(func=mode_provenance)
 
     selftest = sub.add_parser(
@@ -537,13 +1010,40 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="run the built-in synthetic task and ignore the dataset",
     )
+    stub.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the planned run without executing an experiment",
+    )
     stub.set_defaults(func=mode_stub)
 
+    def add_protocol_options(command: argparse.ArgumentParser) -> None:
+        command.add_argument("--subset", default="lite")
+        command.add_argument(
+            "--variant", default="tabiclv2", choices=["tabiclv2", "tabicl_gpu"]
+        )
+        command.add_argument(
+            "--model",
+            default="tabicl",
+            choices=list(MODELS),
+            help="the published entry, or the stub for a wiring proof",
+        )
+        command.add_argument(
+            "--dataset",
+            default=None,
+            help="one lite dataset; the default runs the whole subset",
+        )
+        command.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="print the planned run without executing an experiment",
+        )
+
     reproduce = sub.add_parser(
-        "reproduce", help="reproduce the published entry (needs task data)"
+        "reproduce", help="reproduce the published entry on the installed build"
     )
-    reproduce.add_argument("--subset", default="lite")
-    reproduce.set_defaults(func=mode_not_wired("reproduce"))
+    add_protocol_options(reproduce)
+    reproduce.set_defaults(func=mode_reproduce)
 
     rerun = sub.add_parser(
         "rerun", help="re-run the protocol against another tabicl build"
@@ -552,16 +1052,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--tabicl",
         required=True,
         metavar="SOURCE",
-        help="wheel path, checkout path or git ref",
+        help="wheel path, checkout path or git ref setup.sh installed",
     )
-    rerun.add_argument("--subset", default="lite")
-    rerun.set_defaults(func=mode_not_wired("rerun"))
+    add_protocol_options(rerun)
+    rerun.set_defaults(func=mode_rerun)
 
     compare = sub.add_parser(
         "compare", help="compare runs against the published leaderboard"
     )
     compare.add_argument("runs", nargs="+", metavar="RUN_ID")
-    compare.set_defaults(func=mode_not_wired("compare"))
+    compare.set_defaults(func=mode_compare)
 
     return parser
 
@@ -572,37 +1072,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.mode == "stub" and not args.offline and args.dataset is None:
         args.dataset = smallest_lite_dataset()
-    if getattr(args, "mode", None) == "stub":
+    if args.mode == "stub":
         OUTPUTS_DIR.mkdir(parents=True, exist_ok=True)
     return args.func(args)
-
-
-def smallest_lite_dataset() -> str:
-    """Return the lite dataset with the fewest rows.
-
-    The names and sizes come from the golden tables the harness ships.
-    """
-    import pandas as pd
-
-    golden = (
-        HARNESS_DIR
-        / "packages"
-        / "tabarena"
-        / "src"
-        / "tabarena"
-        / "contexts"
-        / "tabarena"
-        / "golden"
-    )
-    datasets = pd.read_csv(golden / "datasets.csv")
-    splits = pd.read_csv(golden / "splits.csv")
-    lite_datasets = (
-        set(splits["dataset"])
-        if "dataset" in splits.columns
-        else set(datasets["dataset"])
-    )
-    culled = datasets[datasets["dataset"].isin(lite_datasets)]
-    return culled.sort_values("n_rows").iloc[0]["dataset"]
 
 
 if __name__ == "__main__":
