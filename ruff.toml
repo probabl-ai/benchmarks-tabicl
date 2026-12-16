@@ -27,17 +27,26 @@ select = [
 [lint.pydocstyle]
 convention = "numpy"
 
+# ``benchmark_utils`` and ``consolidate_result_csv`` ship inside ``benchopt/``,
+# so they join the benchmark's own import block. ``benchopt`` is the installed
+# framework, and the directory of the same name at the root otherwise reads as
+# project code to isort.
+[lint.isort]
+known-first-party = ["benchmark_utils", "consolidate_result_csv"]
+known-third-party = ["benchopt"]
+
 # Benchopt component classes (Solver / Dataset / Objective) implement a fixed
 # framework contract — ``skip``, ``set_objective``, ``run``, ``get_result``,
 # ``get_data`` … — whose semantics are defined by benchopt, not by this
 # benchmark. Forcing a docstring on each override just paraphrases the
 # contract, so the missing-docstring rules (D100-D107) are silenced on the
-# benchmark's component files. ``benchmark_utils/base_solver.py`` carries the
-# shared overrides; ``test_config.py`` is pure boilerplate too.
+# benchmark's component files. ``benchopt/benchmark_utils/base_solver.py``
+# carries the shared overrides; ``benchopt/test_config.py`` is pure boilerplate
+# too.
 [lint.per-file-ignores]
-"objective.py" = ["D100", "D101", "D102", "D103", "D104", "D105", "D401"]
-"datasets/*.py" = ["D100", "D101", "D102", "D103"]
-"solvers/*.py" = ["D100", "D101", "D102", "D103"]
-"benchmark_utils/base_solver.py" = ["D100", "D101", "D102", "D103"]
-"benchmark_utils/__init__.py" = ["D104"]
-"test_config.py" = ["D100", "D101", "D102", "D103", "D401"]
+"benchopt/objective.py" = ["D100", "D101", "D102", "D103", "D104", "D105", "D401"]
+"benchopt/datasets/*.py" = ["D100", "D101", "D102", "D103"]
+"benchopt/solvers/*.py" = ["D100", "D101", "D102", "D103"]
+"benchopt/benchmark_utils/base_solver.py" = ["D100", "D101", "D102", "D103"]
+"benchopt/benchmark_utils/__init__.py" = ["D104"]
+"benchopt/test_config.py" = ["D100", "D101", "D102", "D103", "D401"]
