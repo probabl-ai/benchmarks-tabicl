@@ -4,11 +4,6 @@ Benchopt benchmark measuring **execution walltime and memory footprint** of
 [TabICL](https://tabicl.readthedocs.io) classifiers and regressors across
 **dataset sizes and hardware**.
 
-This directory is the benchopt entry of the repository's benchmark catalogue.
-[benchopt](https://benchopt.github.io/) takes the benchmark directory as its
-argument, and every command below runs from this directory and names its files
-relative to it.
-
 Benchopt takes the benchmark's name from the `url` declared in `objective.py`,
 so every run records `benchmark_name = tabicl-benchmarks`.
 
