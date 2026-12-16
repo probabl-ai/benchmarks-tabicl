@@ -256,7 +256,7 @@ final = (
 
   ``fit_time`` and ``predict_time`` are always reported separately, so the
   breakdown is recoverable. The per-phase peaks (`ram_peak_fit_mb`,
-  `vram_peak_fit_mb`, `vram_peak_predict_mb`, `vram_peak_predict_mb`) let the
+  `vram_peak_fit_mb`, `ram_peak_predict_mb`, `vram_peak_predict_mb`) let the
   fit and predict memory costs be plotted independently.
 
   The solver grid expands to 4 ensemble sizes × 3 cache modes × 4 devices = 48
