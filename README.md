@@ -32,19 +32,24 @@ install, run and comparison commands.
 
 Setup, run and comparability: [`TabBench-Bio/README.md`](TabBench-Bio/README.md).
 
-### `TabArena/` — the published leaderboard, reproduced and re-run
+### `TabArena/` — TabICLv2 re-run through the harness's own protocol
 
 [TabArena](https://github.com/autogluon/tabarena) is a published benchmark of
-tabular models, and TabICL appears in it as two registered entries, `TabICLv2`
-and `TabICL_GPU`. This folder reproduces those entries on the lite subset (51
-tasks) and re-runs the same protocol against a chosen build of `tabicl`, with
-every run keyed by commit and carrying a manifest. Three modes cover it:
-`reproduce` executes the published protocol on the installed build, `rerun`
-does the same after checking that the installed build came from the source you
-name, and `compare` prints finished runs side by side beside the published
-numbers. A `stub` model drives the pipeline end to end without fitting TabICL.
+tabular models. This folder re-runs `TabICLv2` through the harness's Python API
+on the build of `tabicl` installed in the environment, and scores the result
+beside every published entry. `run.py` is a thin runner: it supplies
+this folder's model entry and the task scope, and the harness generates the
+jobs, runs them, and writes the leaderboards and figures. Two scopes cover the
+suite: `--subset lite` (51 datasets, one split each, the default) and
+`--subset full` (816 tasks over the same 51 datasets). `--dataset NAME` narrows
+a pass to one dataset, and the leaderboard is scored over the whole chosen scope
+with the tasks the pass did not run filled in from the harness's default method.
+The install takes the harness's `tabicl` and `plot` extras: `tabicl` is the
+library this folder measures, and `plot` draws the figures a pass writes. A pass
+writes its results cache and its leaderboard under the git-ignored
+`TabArena/outputs/`.
 
-Setup, modes and attribution: [`TabArena/README.md`](TabArena/README.md).
+Setup, scopes and the leaderboard columns: [`TabArena/README.md`](TabArena/README.md).
 
 ## Shared configuration
 

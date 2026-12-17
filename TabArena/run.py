@@ -27,12 +27,12 @@ HERE = Path(__file__).resolve().parent
 OUTPUTS = HERE / "outputs"
 
 #: The task scopes the reader chooses from. `lite` scores one split of every dataset;
-#: `full` scores every split of the protocol. The harness names the whole suite `full`
-#: when it scores a leaderboard and applies no subset predicate when it builds jobs, so
-#: each scope carries both spellings.
+#: `full` scores every split. The whole suite takes no subset predicate when the harness
+#: builds jobs, and the scoring pass resolves its expressions against the subset
+#: predicates, where `full` names an empty list, so the whole suite scores as `None`.
 SUBSETS = {
     "lite": {"jobs": "lite", "score": "lite"},
-    "full": {"jobs": None, "score": "full"},
+    "full": {"jobs": None, "score": None},
 }
 
 #: Leaderboard columns the comparison prints, in this order. A column the installed
@@ -131,7 +131,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dataset",
         metavar="NAME",
-        help="score one dataset of the chosen scope instead of all of it",
+        help="run one dataset of the chosen scope instead of all of it; the leaderboard"
+        " is still scored on the whole scope",
     )
     args = parser.parse_args(argv)
     scope = SUBSETS[args.subset]
@@ -171,7 +172,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     # The harness scores this run beside every published entry, so the leaderboard holds
-    # the whole field and the figures that rank it.
+    # the whole field and the figures that rank it. The pass scores on the whole chosen
+    # subset: the tasks it did not run are filled in from the harness's default method.
     leaderboard = context.compare(
         output_dir=run_dir / "leaderboard",
         subset=scope["score"],

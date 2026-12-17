@@ -3,11 +3,10 @@
 ## What this folder is
 
 TabArena is a published benchmark of tabular machine-learning models, distributed as
-[`autogluon/tabarena`](https://github.com/autogluon/tabarena). TabICL appears on it as the
-registered entry `TabICLv2`, which covers classification and regression, and the published
-leaderboard carries its numbers.
+[`autogluon/tabarena`](https://github.com/autogluon/tabarena). It ranks `TabICLv2`, which
+covers classification and regression; the published leaderboard carries its numbers.
 
-This folder runs that entry through the harness's own protocol and scores the result beside
+This folder runs `TabICLv2` through the harness's own protocol and scores the result beside
 every published entry. It adds the model entry, the task scope and the directories a run
 writes to; the harness generates the jobs, runs them, scores the leaderboard and draws the
 figures that go with it.
@@ -38,8 +37,7 @@ pip install "/path/to/tabarena/packages/tabarena[tabicl,plot]"
 ```
 
 `tabicl` is the library this folder measures, and `plot` draws the figures a run writes beside
-its leaderboard. The reference runs of this folder used commit
-`b43f4990856110825842ad238f8f0274f456ef21`.
+its leaderboard.
 
 Before it starts, `run.py` prints the `python` and the versions of `tabarena`, `tabicl` and
 `torch` it finds, so the builds behind a run's numbers travel with its output.
@@ -58,9 +56,15 @@ python run.py --subset full --dataset GiveMeSomeCredit
 
 A pass builds one experiment from `TabICLv2Bench` at the frozen default configuration, with no
 hyperparameter search, and runs the harness's bagged protocol on every task of the chosen
-scope: 51 tasks for `lite`, 816 for `full`. It then scores the result against the published
+scope: 51 tasks for `lite`, 816 for `full`. It then scores the run against the published
 entries and prints this run's row beside the published `TabICLv2` row, followed by the seconds
 the pass took.
+
+`--dataset` narrows what a pass runs: one split of that dataset under `--subset lite`, all
+of its splits under `--subset full`. The leaderboard is scored on the whole chosen subset, so
+the tasks the pass did not run are filled in from the harness's default fill method,
+`RF (default)`, and the share of a row's tasks filled that way is its `imputed` value. Read
+such a row as the subset's row, where most tasks stand on another method's results.
 
 A dataset name outside the chosen scope prints that scope's dataset list and exits with status
 2.
@@ -78,15 +82,17 @@ number. A task whose results are already in the cache is read from it on a later
 
 `leaderboard/tabarena_leaderboard.csv` is the harness's own table for the run: one row per
 method, this run's entry beside every entry the published leaderboard carries, all of them
-scored on the tasks of the run. `method_info.csv`, `results_per_split.csv` and the figures sit
-in the same directory.
+scored on the tasks of the chosen subset. `method_info.csv`, `results_per_split.csv` and the
+figures sit in the same directory.
 
 ## Reading the numbers
 
 Each row carries the leaderboard's own measures: `elo` with its `elo+` and `elo-` bounds,
 `rank`, `winrate`, `mrr`, the training, inference and total times with their per-1000-row
 twins (`time_train_s`, `time_infer_s`, `time_total_s`, `time_train_s_per_1K`,
-`time_infer_s_per_1K`, `time_total_s_per_1K`), and `normalized-error`.
+`time_infer_s_per_1K`, `time_total_s_per_1K`), `normalized-error`, and `imputed`, the share of
+a row's tasks whose result the harness took from its fill method instead of from that row's
+model.
 
 A time describes the machine that produced the row it sits in: the values of this folder's own
 row describe the machine you ran it on, and the values of the published rows describe the
