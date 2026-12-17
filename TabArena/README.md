@@ -33,12 +33,13 @@ requirements:
 
 ```bash
 # from inside this folder, in the environment you activated
-pip install --prerelease=allow "/path/to/tabarena/packages/tabarena[benchmark]"
+pip install "/path/to/tabarena/packages/tabarena[benchmark]"
 pip install -r requirements.txt
 ```
 
-`--prerelease=allow` resolves the AutoGluon pre-release the benchmark extra depends on. The
-reference runs of this folder used commit `b43f4990856110825842ad238f8f0274f456ef21`.
+The `benchmark` extra installs the benchmarked models, the plotting stack and the AutoGluon
+build the harness pins. The reference runs of this folder used commit
+`b43f4990856110825842ad238f8f0274f456ef21`.
 
 Before it starts, `run.py` prints the `python` and the versions of `tabarena`, `tabicl` and
 `torch` it finds, so the builds behind a run's numbers travel with its output.
