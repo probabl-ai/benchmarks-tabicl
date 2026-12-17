@@ -47,7 +47,7 @@
   # - "Simulated[n_test_samples=32]"
 
 # solver:
-  # Full solver grid: n_estimators x kv_cache x offload_mode = 4 x 2 x 4 = 32
+  # Full solver grid: n_estimators x kv_cache x device = 4 x 3 x 4 = 48
   # configs per dataset. Override subsets from the CLI for faster iteration.
   # - TabICL-Classifier
   # - TabICL-Regressor

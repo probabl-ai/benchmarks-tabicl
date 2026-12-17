@@ -1,0 +1,9 @@
+# Every run writes its results cache and its leaderboard here; the pass that writes creates
+# the directory.
+outputs/
+
+# AutoGluon's model directories, when a run leaves them in the working directory.
+AutogluonModels/
+
+__pycache__/
+*.pyc
