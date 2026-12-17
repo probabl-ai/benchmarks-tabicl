@@ -85,7 +85,7 @@ The full suite is 816 tasks, several GPU-days per entry, and out of reach for a 
 
 Calibrate before committing to a pass: one pass on the smallest dataset of the subset,
 `blood-transfusion-service-center`, and one on the largest, `GiveMeSomeCredit`, then extrapolate
-from the wall time each run prints over the 51 tasks.
+from the elapsed seconds each run prints when it finishes, over the 51 tasks.
 
 ```bash
 python run.py --dataset blood-transfusion-service-center
@@ -95,7 +95,12 @@ python run.py --dataset GiveMeSomeCredit
 ## Reading the numbers
 
 The row of a run is scored against the published results of the other entries, so its elo and
-rank sit on the same scale as theirs. Those runs used an H200 with 140 GB of VRAM, so the timing
-columns of a run elsewhere describe that machine. A single-dataset run scores one of the 51 lite
-tasks: read it as a magnitude before a full pass, since the published rows describe the whole
-subset.
+rank sit on the same scale as theirs. A single-dataset run scores one of the 51 lite tasks: read
+it as a magnitude before a full pass, since the published rows describe the whole subset.
+
+The leaderboard a run writes, `outputs/<scope>/leaderboard/tabarena_leaderboard.csv`, also
+carries `time_train_s`, `time_infer_s` and `time_total_s` for each method, with per-1000-row
+twins. A time describes the machine that produced the row it sits in: the values of this
+folder's own row describe the machine you ran it on, and the values of the published rows
+describe the machine that produced the published suite. Elo, rank and win-rate compare across
+machines; a time compares between rows measured on the same one.

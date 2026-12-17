@@ -36,8 +36,8 @@ def lite_datasets(context) -> list[str]:
     return context.task_metadata_collection.subset_tasks(subset="lite").dataset_names()
 
 
-def print_build() -> None:
-    """Print the installed packages and the start time of the run."""
+def print_build() -> datetime:
+    """Print the installed packages and the run's start time, and return it."""
     print(f"python {platform.python_version()}")
     for package in ("tabarena", "tabicl", "torch"):
         try:
@@ -45,7 +45,16 @@ def print_build() -> None:
         except metadata.PackageNotFoundError:
             version = "not installed"
         print(f"{package} {version}")
-    print(f"started {datetime.now(UTC).isoformat(timespec='seconds')}")
+    started = datetime.now(UTC)
+    print(f"started {started.isoformat(timespec='seconds')}")
+    return started
+
+
+def print_finish(started: datetime) -> None:
+    """Print the end time of the run and the seconds it took."""
+    finished = datetime.now(UTC)
+    elapsed = (finished - started).total_seconds()
+    print(f"finished {finished.isoformat(timespec='seconds')}, elapsed {elapsed:.0f}s")
 
 
 def leaderboard_view(frame):
@@ -100,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
 
     scope = args.dataset or "lite"
     run_dir = OUTPUTS / scope
-    print_build()
+    started = print_build()
     print(
         f"scope {scope}: {1 if args.dataset else len(datasets)} task(s), first split,"
         " TabICLv2 defaults, no HPO"
@@ -129,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     methods = pinned["method"].str.lower()
     published = pinned[methods.str.startswith(PUBLISHED_ENTRY)]
     print_comparison(ours, published, args.dataset, len(datasets))
+    print_finish(started)
     return 0
 
 
