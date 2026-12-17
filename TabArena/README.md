@@ -1,4 +1,4 @@
-# TabArena: TabICLv2 on the lite subset
+# TabArena: TabICLv2 on the harness's own protocol
 
 ## What this folder is
 
@@ -7,38 +7,38 @@ TabArena is a published benchmark of tabular machine-learning models, distribute
 registered entry `TabICLv2`, which covers classification and regression, and the published
 leaderboard carries its numbers.
 
-This folder runs that entry through the harness's own protocol on the lite subset, then prints
-the result beside the published number. It adds the model entry, the task scope and the two
-directories a run writes to; the harness generates the jobs, runs them and scores the
-leaderboard against its golden `leaderboard_lite.csv`.
+This folder runs that entry through the harness's own protocol and scores the result beside
+every published entry. It adds the model entry, the task scope and the directories a run
+writes to; the harness generates the jobs, runs them, scores the leaderboard and draws the
+figures that go with it.
+
+The harness ships no benchmark command line: its entry points are the Python API that
+`run.py` calls.
 
 | Path | Purpose |
 | --- | --- |
-| `run.py` | the runner: one protocol pass, then the leaderboard row of that run |
+| `run.py` | the runner: one protocol pass, then the scored leaderboard of that run |
 | `models.py` | `TabICLv2Bench`, the harness's `TabICLv2Model` under a name of this folder's own |
-| `requirements.txt` | the library the benchmark measures |
-| `outputs/` | the results cache and the leaderboard of each run, git-ignored |
+| `outputs/` | the results cache and the leaderboard of each run, created on first use, git-ignored |
 
 `TabICLv2Bench` subclasses the harness's `TabICLv2Model` and sets its `ag_key` and
 `ag_name`; the model definition, the default checkpoints and the frozen default
-configuration come from the harness. A run of this folder lands as its own leaderboard row
-beside the published `TabICLv2` entry.
+configuration come from the harness. The folder's own name keeps the run a leaderboard row
+of its own, beside the published `TabICLv2` entry.
 
 ## Setup
 
 The folder needs a `python` between 3.11 and 3.13 with the harness installed in the environment
 you activate before running. Take a copy of [`autogluon/tabarena`](https://github.com/autogluon/tabarena)
-at the commit you want the protocol from, then install its benchmark extra and this folder's
-requirements:
+at the commit you want the protocol from, then install the two extras this folder uses:
 
 ```bash
 # from inside this folder, in the environment you activated
-pip install "/path/to/tabarena/packages/tabarena[benchmark]"
-pip install -r requirements.txt
+pip install "/path/to/tabarena/packages/tabarena[tabicl,plot]"
 ```
 
-The `benchmark` extra installs the benchmarked models, the plotting stack and the AutoGluon
-build the harness pins. The reference runs of this folder used commit
+`tabicl` is the library this folder measures, and `plot` draws the figures a run writes beside
+its leaderboard. The reference runs of this folder used commit
 `b43f4990856110825842ad238f8f0274f456ef21`.
 
 Before it starts, `run.py` prints the `python` and the versions of `tabarena`, `tabicl` and
@@ -50,16 +50,20 @@ Every command runs from inside this folder. `run.py` resolves its own directory,
 under `outputs/` here whatever the shell's working directory is.
 
 ```bash
-python run.py                              # the lite subset: 51 datasets, one task each
-python run.py --dataset GiveMeSomeCredit   # one dataset of that subset
+python run.py                                  # the lite subset: 51 datasets, one split each
+python run.py --subset full                    # the whole suite: 51 datasets, every split
+python run.py --dataset GiveMeSomeCredit       # one dataset of the lite subset
+python run.py --subset full --dataset GiveMeSomeCredit
 ```
 
 A pass builds one experiment from `TabICLv2Bench` at the frozen default configuration, with no
-hyperparameter search, runs the harness's bagged protocol on the first split of each dataset,
-and scores the result against the published entries. It then prints the leaderboard row of the
-run, and, after a full pass, the published `TabICLv2` row of `leaderboard_lite.csv`.
+hyperparameter search, and runs the harness's bagged protocol on every task of the chosen
+scope: 51 tasks for `lite`, 816 for `full`. It then scores the result against the published
+entries and prints this run's row beside the published `TabICLv2` row, followed by the seconds
+the pass took.
 
-A name outside the subset prints the 51 datasets of the list and exits with status 2.
+A dataset name outside the chosen scope prints that scope's dataset list and exits with status
+2.
 
 The first pass downloads the datasets and the published results of the other entries into the
 harness's caches; later passes read them from there.
@@ -67,9 +71,27 @@ harness's caches; later passes read them from there.
 ## What a pass writes
 
 `outputs/lite/` holds `results/`, the harness's results cache, and `leaderboard/`, the scored
-leaderboards. `--dataset NAME` writes the same two directories under `outputs/NAME/`. Both are
+leaderboards and figures. `--subset full` writes `outputs/full/`, and `--dataset NAME` writes
+`outputs/NAME/`. Each directory is created by the pass that writes into it, and all of them are
 git-ignored: the cache stays on the machine that produced it, and the branch carries no measured
 number. A task whose results are already in the cache is read from it on a later pass.
+
+`leaderboard/tabarena_leaderboard.csv` is the harness's own table for the run: one row per
+method, this run's entry beside every entry the published leaderboard carries, all of them
+scored on the tasks of the run. `method_info.csv`, `results_per_split.csv` and the figures sit
+in the same directory.
+
+## Reading the numbers
+
+Each row carries the leaderboard's own measures: `elo` with its `elo+` and `elo-` bounds,
+`rank`, `winrate`, `mrr`, the training, inference and total times with their per-1000-row
+twins (`time_train_s`, `time_infer_s`, `time_total_s`, `time_train_s_per_1K`,
+`time_infer_s_per_1K`, `time_total_s_per_1K`), and `normalized-error`.
+
+A time describes the machine that produced the row it sits in: the values of this folder's own
+row describe the machine you ran it on, and the values of the published rows describe the
+machine that produced the published suite. Elo, rank and win-rate compare across machines; a
+time compares between rows measured on the same one.
 
 ## Cost
 
@@ -92,16 +114,3 @@ from the elapsed seconds each run prints when it finishes, over the 51 tasks.
 python run.py --dataset blood-transfusion-service-center
 python run.py --dataset GiveMeSomeCredit
 ```
-
-## Reading the numbers
-
-The row of a run is scored against the published results of the other entries, so its elo and
-rank sit on the same scale as theirs. A single-dataset run scores one of the 51 lite tasks: read
-it as a magnitude before a full pass, since the published rows describe the whole subset.
-
-The leaderboard a run writes, `outputs/<scope>/leaderboard/tabarena_leaderboard.csv`, also
-carries `time_train_s`, `time_infer_s` and `time_total_s` for each method, with per-1000-row
-twins. A time describes the machine that produced the row it sits in: the values of this
-folder's own row describe the machine you ran it on, and the values of the published rows
-describe the machine that produced the published suite. Elo, rank and win-rate compare across
-machines; a time compares between rows measured on the same one.

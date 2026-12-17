@@ -1,17 +1,20 @@
-"""Run TabICLv2 through TabArena's own benchmark protocol on the lite subset.
+"""Run TabICLv2 through TabArena's own benchmark protocol.
 
 The harness carries the work: it builds the experiments, runs them, and scores the
 leaderboard against the published entries. This file supplies the model entry, the task
-scope and the directories a run writes to, then prints the leaderboard row of that run.
+scope and the directories a run writes to, then prints the leaderboard row of this run
+beside the published `TabICLv2` one.
 
-    python run.py                  # the 51 datasets of the lite subset, one task each
-    python run.py --dataset NAME   # one dataset of that subset
+    python run.py                  # the lite subset: 51 datasets, one split each
+    python run.py --subset full    # the whole suite: 51 datasets, every split
+    python run.py --dataset NAME   # one dataset of the chosen subset
 """
 
 from __future__ import annotations
 
 import argparse
 import platform
+import re
 import sys
 from datetime import UTC, datetime
 from importlib import metadata
@@ -19,21 +22,48 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-#: Where a run writes: its results cache and its leaderboard. Git-ignored.
+#: Where a run writes: its results cache and its leaderboard. Git-ignored, and created
+#: on first use.
 OUTPUTS = HERE / "outputs"
+
+#: The task scopes the reader chooses from. `lite` scores one split of every dataset;
+#: `full` scores every split of the protocol. The harness names the whole suite `full`
+#: when it scores a leaderboard and applies no subset predicate when it builds jobs, so
+#: each scope carries both spellings.
+SUBSETS = {
+    "lite": {"jobs": "lite", "score": "lite"},
+    "full": {"jobs": None, "score": "full"},
+}
 
 #: Leaderboard columns the comparison prints, in this order. A column the installed
 #: harness does not carry is skipped.
-PRINTED_COLUMNS = ("elo", "elo+", "elo-", "rank", "winrate", "median_normalized-error")
+PRINTED_COLUMNS = (
+    "elo",
+    "elo+",
+    "elo-",
+    "rank",
+    "winrate",
+    "mrr",
+    "time_train_s",
+    "time_infer_s",
+    "time_total_s",
+    "time_train_s_per_1K",
+    "time_infer_s_per_1K",
+    "time_total_s_per_1K",
+    "normalized-error",
+    "imputed",
+)
 
-#: The published entry a run is read against, as a prefix of the leaderboard's method
-#: names.
+#: The published entry a run is read against, and this folder's own entry, each as the
+#: start of a leaderboard method name (`TABICLV2 (default)`; `TabICLv2Bench (default)`).
 PUBLISHED_ENTRY = "tabiclv2"
+NEW_ENTRY = "tabiclv2bench"
 
 
-def lite_datasets(context) -> list[str]:
-    """List the dataset names of the lite subset, as the installed harness has it."""
-    return context.task_metadata_collection.subset_tasks(subset="lite").dataset_names()
+def subset_datasets(context, subset: str) -> list[str]:
+    """List the dataset names of one task scope, as the installed harness has it."""
+    jobs = SUBSETS[subset]["jobs"]
+    return context.task_metadata_collection.subset_tasks(subset=jobs).dataset_names()
 
 
 def print_build() -> datetime:
@@ -57,6 +87,20 @@ def print_finish(started: datetime) -> None:
     print(f"finished {finished.isoformat(timespec='seconds')}, elapsed {elapsed:.0f}s")
 
 
+def rows_of(frame, entry: str):
+    """Return the leaderboard rows of one method entry, by display name.
+
+    A leaderboard row is named after the method it scored, so every row of one method
+    family -- the default, tuned and ensemble variants alike -- starts with the family
+    name. A row the harness names otherwise is found through `ta_name`, the registered
+    method behind it.
+    """
+    named = frame["method"].str.lower().str.match(rf"{re.escape(entry)}\b")
+    if not named.any() and "ta_name" in frame.columns:
+        named = frame["ta_name"].fillna("").str.lower().str.startswith(entry)
+    return frame[named]
+
+
 def leaderboard_view(frame):
     """Return the printed columns of one leaderboard, indexed by method name."""
     if "method" in frame.columns:
@@ -64,56 +108,56 @@ def leaderboard_view(frame):
     return frame[[column for column in PRINTED_COLUMNS if column in frame.columns]]
 
 
-def print_comparison(ours, published, dataset: str | None, n_lite: int) -> None:
-    """Print the row of this run, then the published row of the lite pass."""
+def print_comparison(leaderboard) -> None:
+    """Print the row of this run, then the published TabICLv2 row of the same table."""
     print("\nthis run:")
-    print(leaderboard_view(ours).to_string())
-    if dataset is not None:
-        print(
-            f"\nA single-dataset run scores one of the {n_lite} lite tasks;"
-            " the published rows describe the whole subset."
-        )
-        return
-    print("\npublished TabICLv2 entry of the golden lite leaderboard:")
-    print(leaderboard_view(published).to_string())
+    print(leaderboard_view(rows_of(leaderboard, NEW_ENTRY)).to_string())
+    print("\npublished TabICLv2 entry:")
+    print(leaderboard_view(rows_of(leaderboard, PUBLISHED_ENTRY)).to_string())
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the lite pass, or one dataset of it, and print its leaderboard row."""
+    """Run the chosen scope, or one dataset of it, and print its leaderboard row."""
     parser = argparse.ArgumentParser(
-        description="Run TabICLv2 through TabArena's lite benchmark protocol.",
+        description="Run TabICLv2 through TabArena's benchmark protocol.",
+    )
+    parser.add_argument(
+        "--subset",
+        choices=sorted(SUBSETS),
+        default="lite",
+        help="the task scope: lite (default) scores one split of each dataset,"
+        " full scores every split",
     )
     parser.add_argument(
         "--dataset",
         metavar="NAME",
-        help="score one lite dataset instead of the whole subset",
+        help="score one dataset of the chosen scope instead of all of it",
     )
     args = parser.parse_args(argv)
+    scope = SUBSETS[args.subset]
 
     # The model entry sits beside this file and stays importable however it is invoked.
     sys.path.insert(0, str(HERE))
 
     from models import config_generator
-    from tabarena.contexts import TabArenaContext, golden
+    from tabarena.contexts import TabArenaContext
     from tabarena.legacy.benchmark.experiment import TabArenaV0pt1ExperimentBundle
 
     context = TabArenaContext()
-    datasets = lite_datasets(context)
+    datasets = subset_datasets(context, args.subset)
     if args.dataset is not None and args.dataset not in datasets:
         print(
-            f"{args.dataset!r} is not a dataset of the lite subset,"
+            f"{args.dataset!r} is not a dataset of the {args.subset} scope,"
             f" which holds {len(datasets)}:"
         )
         print("\n".join(f"  {name}" for name in datasets))
         return 2
 
-    scope = args.dataset or "lite"
-    run_dir = OUTPUTS / scope
+    run_name = args.dataset or args.subset
+    run_dir = OUTPUTS / run_name
+    run_dir.mkdir(parents=True, exist_ok=True)
     started = print_build()
-    print(
-        f"scope {scope}: {1 if args.dataset else len(datasets)} task(s), first split,"
-        " TabICLv2 defaults, no HPO"
-    )
+    print(f"scope {run_name}: subset {args.subset}, TabICLv2 defaults, no HPO")
 
     experiments = TabArenaV0pt1ExperimentBundle(
         models=[(config_generator(), 0)],
@@ -121,23 +165,18 @@ def main(argv: list[str] | None = None) -> int:
     context.build_and_run_jobs(
         experiments,
         expname=str(run_dir / "results"),
-        subset="lite",
+        subset=scope["jobs"],
         build_kwargs={"dataset_names": [args.dataset]} if args.dataset else {},
         debug_mode=True,
     )
 
-    ours = context.compare(
+    # The harness scores this run beside every published entry, so the leaderboard holds
+    # the whole field and the figures that rank it.
+    leaderboard = context.compare(
         output_dir=run_dir / "leaderboard",
-        subset="lite",
-        plot=False,
-        new_methods_only=True,
+        subset=scope["score"],
     )
-    pinned = golden.read_leaderboard(
-        golden.GOLDEN_ARENAS["tabarena"].path("leaderboard_lite.csv"),
-    )
-    methods = pinned["method"].str.lower()
-    published = pinned[methods.str.startswith(PUBLISHED_ENTRY)]
-    print_comparison(ours, published, args.dataset, len(datasets))
+    print_comparison(leaderboard)
     print_finish(started)
     return 0
 

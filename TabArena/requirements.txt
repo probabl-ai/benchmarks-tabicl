@@ -1,4 +1,0 @@
-# The library this folder measures. The harness's benchmark extra installs its own
-# dependencies, torch included; a build installed from a source tree or a git reference is
-# what a run reports in its build lines.
-tabicl
