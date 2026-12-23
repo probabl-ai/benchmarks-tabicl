@@ -220,9 +220,9 @@ final = (
   | --- | --- | --- |
   | `n_estimators` | `1, 2, 4, 8` | ensemble size |
   | `batch_size` | TabICL's default (`8`) | one value; extend to sweep |
-  | `kv_cache` | `False, 'repr', True` | cache built during `fit`. `True` caches the column-embedding and ICL transformer KV projections; `'repr'` caches the column-embedding KV projections and the row representations, which costs about 24× less ICL memory and re-runs the ICL transformer at predict time |
-  | `offload_mode` | `auto` | the estimator default, recorded so the results table carries it; a run may override the value to compare policies. The placement TabICL resolved is recorded in the `Offload fit …` / `Offload predict …` result columns (see below) |
-  | `available_memory` | `None` | simulated free VRAM, in MB: allocates a random-float reserve until only that much is left free, then runs. Above the measured free VRAM is an error. `cuda` only; other devices are skipped when it is set |
+  | `memory_budget_mb` | `1024` | memory budget, in MB, that TabICL's auto-batching sizes its batches from; the library default |
+  | `kv_cache` | `False, 'repr', True` | cache built during `fit` (`'repr'` caches row representations) |
+  | `offload_mode` | `None` | requested policy: `None`, `gpu`, `cpu`, `cpu-nopin` or `disk`; the grid runs `None` (no offloading). `disk` uses the objective's `scratch_dir`. The policy that actually ran is recorded in the `Offload mode` column, the placement TabICL resolved in the `Offload fit …` / `Offload predict …` columns (see below) |
   | `n_jobs` | `None` | leaves PyTorch's thread count alone, which is the physical-core count; `-1` would use every logical core |
   | `device` | `cpu, cuda, mps, xpu` | explicit; runs for unavailable devices are skipped |
   | `use_amp` | `auto` | automatic mixed precision; one value, extend to sweep |
@@ -250,12 +250,9 @@ final = (
   `vram_peak_fit_mb`, `ram_peak_predict_mb`, `vram_peak_predict_mb`) let the
   fit and predict memory costs be plotted independently.
 
-  The solver grid expands to 4 ensemble sizes × 3 cache modes × 4 devices = 48
-  configurations per dataset instance, with unavailable devices skipped;
-  restrict with `-s` for faster iteration. For disk offload, override the
-  policy and pass `scratch_dir=/path/to/dir` via the objective (e.g.
-  `-s "TabICL-Classifier[offload_mode=disk]" -o "TabICL
-  inference[objective_label='disk offload',scratch_dir=/scratch]"`).
+  Full grid = 4 × 3 × 1 = 12 configs per dataset; restrict with `-s` for
+  faster iteration. For disk offload, pass `scratch_dir=/path/to/dir` via the
+  objective (e.g. `-o "TabICL inference[scratch_dir=/scratch]"`).
 
   Results also carry six observations of the *resolved* offload placement,
   `Offload fit tf_col` through `Offload predict tf_icl`: one per transformer
@@ -271,6 +268,24 @@ final = (
   phase; a `kv_cache=False` fit runs no transformer and stays empty without a
   warning. The six columns are per-run observations, never averaged across
   repetitions.
+
+  **Out-of-memory retry.** On an accelerator, an attempt that fails with an
+  out-of-memory error is discarded: the estimator is dropped, the device
+  cache is emptied, and the whole `fit` + `predict` block runs once more with
+  `offload_mode="cpu"`. An out-of-memory error is recognized by walking the
+  exception and its chain of causes for a torch out-of-memory exception or the
+  text `out of memory`; TabICL signals it with a `RuntimeError` carrying its
+  guidance text and the torch failure as the cause. The cleanup runs once the
+  failure has been handled, so the failed attempt's tensors are released
+  before the retry allocates. The row reports the timing and memory of the
+  attempt that completed, so the failed attempt's cost is absent from the
+  numbers.
+  `Offload mode` reports the policy that attempt ran with: `None` on the
+  default grid, `cpu` for a cell retried after an out-of-memory error. The
+  value is not averaged across repetitions. The requested policy stays in the
+  parquet as `p_solver_offload_mode`. A second out-of-memory error, an
+  exception of another type, a run on `device="cpu"` and a policy already set
+  to `"cpu"` all fail the cell without a retry.
 
 - **Datasets**: `Simulated`, a synthetic generator with independent
   `n_train_samples`, `n_features` and `n_test_samples` parameters, so the rows

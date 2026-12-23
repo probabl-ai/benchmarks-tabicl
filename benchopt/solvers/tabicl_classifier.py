@@ -28,6 +28,6 @@ class Solver(BaseTabICLSolver):
         # Shrink the solver grid for `benchopt test` speed.
         "n_estimators": 1,
         "kv_cache": False,
-        "offload_mode": "auto",
+        "offload_mode": None,
         "device": "cpu",
     }

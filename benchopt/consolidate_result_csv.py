@@ -66,6 +66,11 @@ R2 = "R2"
 NB_ESTIMATORS = "Nb estimators"
 BATCH_SIZE = "Batch size"
 KV_CACHE = "KV cache"
+# The effective offload policy, from ``objective_offload_mode``: the policy
+# the successful attempt ran with, recorded per run (see ``_run`` in
+# ``benchmark_utils/base_solver.py``). A ``cpu`` value marks a cell retried
+# after an out-of-memory error. The requested policy benchopt records as
+# ``p_solver_offload_mode`` stays in the parquet.
 OFFLOAD_MODE = "Offload mode"
 # The *resolved* placement TabICL chose for each stage of each phase, read from
 # its decision log; see the offload observation paragraph in
@@ -76,7 +81,6 @@ OFFLOAD_FIT_TF_ICL = "Offload fit tf_icl"
 OFFLOAD_PREDICT_TF_COL = "Offload predict tf_col"
 OFFLOAD_PREDICT_TF_ROW = "Offload predict tf_row"
 OFFLOAD_PREDICT_TF_ICL = "Offload predict tf_icl"
-VRAM_AVAILABLE = "Available Device Memory (MiB)"
 NB_JOBS = "Nb jobs"
 DEVICE = "Device"
 USE_AMP = "Use AMP"
@@ -97,9 +101,7 @@ SCIPY_VERSION = "Scipy version"
 RUN_DATE = "Run date"
 
 # The parquet stores peaks in MiB (bytes / 1024**2). The table shows decimal
-# GB (1 GB = 10**9 bytes), so one MiB is 1024**2 / 10**9 GB. The simulated
-# budget is left in MiB: it is a user-supplied setting and must keep its round
-# values (450, 900, 12000, ...).
+# GB (1 GB = 10**9 bytes), so one MiB is 1024**2 / 10**9 GB.
 MIB_TO_GB = 1024**2 / 1e9
 MIB_TO_GB_COLUMNS = [
     RAM_PEAK,
@@ -139,17 +141,16 @@ PARQUET_TABLE_DISPLAY_MAPPING = {
     "p_solver_n_estimators": NB_ESTIMATORS,
     "p_solver_batch_size": BATCH_SIZE,
     "p_solver_kv_cache": KV_CACHE,
-    "p_solver_offload_mode": OFFLOAD_MODE,
     "objective_fit_offload_tf_col": OFFLOAD_FIT_TF_COL,
     "objective_fit_offload_tf_row": OFFLOAD_FIT_TF_ROW,
     "objective_fit_offload_tf_icl": OFFLOAD_FIT_TF_ICL,
     "objective_predict_offload_tf_col": OFFLOAD_PREDICT_TF_COL,
     "objective_predict_offload_tf_row": OFFLOAD_PREDICT_TF_ROW,
     "objective_predict_offload_tf_icl": OFFLOAD_PREDICT_TF_ICL,
-    "p_solver_available_memory": VRAM_AVAILABLE,
     "p_solver_n_jobs": NB_JOBS,
     "p_solver_device": DEVICE,
     "p_solver_use_amp": USE_AMP,
+    "objective_offload_mode": OFFLOAD_MODE,
     "objective_gpu_name": GPU_NAME,
     "objective_torch_version": TORCH_VERSION,
     "objective_tabicl_version": TABICL_VERSION,
@@ -221,17 +222,6 @@ PRIMARY_METRIC_COLUMNS = [
     VRAM_PEAK_PREDICT,
 ]
 
-# Per-run batching observations (not averaged across repetitions, not metric
-# columns: they are integers, or empty when the stage did not run).
-OBSERVATION_COLUMNS = [
-    FIT_NB_BATCHES_TF_COL,
-    FIT_NB_BATCHES_TF_ROW,
-    FIT_NB_BATCHES_TF_ICL,
-    PREDICT_NB_BATCHES_TF_COL,
-    PREDICT_NB_BATCHES_TF_ROW,
-    PREDICT_NB_BATCHES_TF_ICL,
-]
-
 SANITY_METRIC_COLUMNS = [
     ACCURACY,
     LOG_LOSS,
@@ -245,16 +235,14 @@ NUMERIC_METRIC_COLUMNS = PRIMARY_METRIC_COLUMNS + SANITY_METRIC_COLUMNS
 # dedup).
 SOLVER_PARAM_COLUMNS = [
     DEVICE,
-    VRAM_AVAILABLE,
     KV_CACHE,
-    OFFLOAD_MODE,
     BATCH_SIZE,
     NB_JOBS,
     USE_AMP,
 ]
 
-# Resolved offload placement per transformer stage and phase. Like
-# OBSERVATION_COLUMNS these are per-run observations: absent from
+# Resolved offload placement per transformer stage and phase. Like the
+# batch-count columns, these are per-run observations: absent from
 # SOLVER_PARAM_COLUMNS (grouping and dedup keys) and from
 # NUMERIC_METRIC_COLUMNS (averaging).
 OFFLOAD_COLUMNS = [
@@ -288,16 +276,27 @@ PROVENANCE_COLUMNS = [
 # Shared by the CSV and the sheet: a plain concatenation of the top-level
 # lists below. The left frame (frozen in the sheet) is the workload identity;
 # the right frame starts with the headline metrics, then the solver parameters
-# (device and memory budget first), the per-stage offload observations, the
-# batch counts and provenance.
+# (device first), the offload policy that actually ran, the per-stage offload
+# observations, the batch counts and provenance.
 LEFT_FRAME_COLUMNS = [BENCHMARK_ID_NAME] + BENCHMARK_DEFINING_COLUMNS
 
 TABLE_DISPLAY_ORDER = (
     LEFT_FRAME_COLUMNS
     + PRIMARY_METRIC_COLUMNS
     + SOLVER_PARAM_COLUMNS
+    # The offload policy the successful attempt ran with: a per-run
+    # observation, grouping-neutral and never averaged.
+    + [OFFLOAD_MODE]
     + OFFLOAD_COLUMNS
-    + OBSERVATION_COLUMNS
+    # Per-run batch counts (integers, or empty when the stage did not run).
+    + [
+        FIT_NB_BATCHES_TF_COL,
+        FIT_NB_BATCHES_TF_ROW,
+        FIT_NB_BATCHES_TF_ICL,
+        PREDICT_NB_BATCHES_TF_COL,
+        PREDICT_NB_BATCHES_TF_ROW,
+        PREDICT_NB_BATCHES_TF_ICL,
+    ]
     + PROVENANCE_COLUMNS
     + SANITY_METRIC_COLUMNS
     + [RUN_DATE]
@@ -319,7 +318,6 @@ ROW_SORT_ORDER = [
     (FIT_TIME, True),
     (BATCH_SIZE, True),
     (KV_CACHE, True),
-    (OFFLOAD_MODE, True),
     (DEVICE, True),
     (USE_AMP, True),
     (GPU_NAME, True),
@@ -483,8 +481,8 @@ def _df_to_csv(df, target):
 # --- spreadsheet view -------------------------------------------------------
 #
 # The sheet is read and filtered by hand: peaks are already in decimal GB
-# (converted at load), the budget stays in MiB, every number carries three
-# significant digits, and the ± std is shown only above 10% of the mean.
+# (converted at load), every number carries three significant digits, and the
+# ± std is shown only above 10% of the mean.
 
 # Display precision: three significant digits, and a ± only when the std
 # exceeds 10% of the mean.
@@ -546,7 +544,7 @@ def _gspread_view(df):
     """
     out = df.copy()
 
-    for col in [*PRIMARY_METRIC_COLUMNS, *SANITY_METRIC_COLUMNS, VRAM_AVAILABLE]:
+    for col in [*PRIMARY_METRIC_COLUMNS, *SANITY_METRIC_COLUMNS]:
         if col in out.columns:
             out[col] = out[col].map(_reformat_metric)
 
