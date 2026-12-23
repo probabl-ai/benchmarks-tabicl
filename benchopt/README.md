@@ -220,6 +220,7 @@ final = (
   | --- | --- | --- |
   | `n_estimators` | `1, 2, 4, 8` | ensemble size |
   | `batch_size` | TabICL's default (`8`) | one value; extend to sweep |
+  | `memory_budget_mb` | `1024` | memory budget, in MB, that TabICL's auto-batching sizes its batches from; the library default |
   | `kv_cache` | `False, 'repr', True` | cache built during `fit` (`'repr'` caches row representations) |
   | `offload_mode` | `None` | requested policy: `None`, `gpu`, `cpu`, `cpu-nopin` or `disk`; the grid runs `None` (no offloading). `disk` uses the objective's `scratch_dir`. The policy that actually ran is recorded in the `Offload mode` column, the placement TabICL resolved in the `Offload fit …` / `Offload predict …` columns (see below) |
   | `n_jobs` | `None` | leaves PyTorch's thread count alone, which is the physical-core count; `-1` would use every logical core |
@@ -268,13 +269,17 @@ final = (
   warning. The six columns are per-run observations, never averaged across
   repetitions.
 
-  **Out-of-memory retry.** On an accelerator, an attempt that raises
-  `torch.OutOfMemoryError` is discarded: the estimator is dropped, the device
+  **Out-of-memory retry.** On an accelerator, an attempt that fails with an
+  out-of-memory error is discarded: the estimator is dropped, the device
   cache is emptied, and the whole `fit` + `predict` block runs once more with
-  `offload_mode="cpu"`. The cleanup runs once the failure has been handled, so
-  the failed attempt's tensors are released before the retry allocates. The row
-  reports the timing and memory of the attempt that completed, so the failed
-  attempt's cost is absent from the numbers.
+  `offload_mode="cpu"`. An out-of-memory error is recognized by walking the
+  exception and its chain of causes for a torch out-of-memory exception or the
+  text `out of memory`; TabICL signals it with a `RuntimeError` carrying its
+  guidance text and the torch failure as the cause. The cleanup runs once the
+  failure has been handled, so the failed attempt's tensors are released
+  before the retry allocates. The row reports the timing and memory of the
+  attempt that completed, so the failed attempt's cost is absent from the
+  numbers.
   `Offload mode` reports the policy that attempt ran with: `None` on the
   default grid, `cpu` for a cell retried after an out-of-memory error. The
   value is not averaged across repetitions. The requested policy stays in the

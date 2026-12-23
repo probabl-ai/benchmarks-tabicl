@@ -56,9 +56,15 @@ A fit with ``kv_cache=False`` runs no transformer and records nothing.
 Out-of-memory retry
 -------------------
 ``run`` cleans the device, then runs one attempt covering both ``fit`` and
-``predict`` with the configured ``offload_mode``. On an accelerator, a
-``torch.OutOfMemoryError`` raised by that attempt earns exactly one retry with
+``predict`` with the configured ``offload_mode``. On an accelerator, an
+attempt that fails with an out-of-memory error earns exactly one retry with
 ``offload_mode="cpu"``.
+
+An out-of-memory failure is recognized by ``_is_torch_oom``, which walks the
+exception and its chain of causes (``__cause__`` and ``__context__``) and
+matches an exception that is a torch out-of-memory type or whose text carries
+``"out of memory"``. TabICL reports the failure as a ``RuntimeError`` carrying
+its guidance text, with the torch failure attached as the cause.
 
 The cleanup that separates the two attempts runs after the ``except`` block
 has been left, and that ordering is what makes it effective. While the handler
@@ -124,6 +130,40 @@ _KNOWN_OFFLOAD_MODES = frozenset({"gpu", "cpu", "disk"})
 _OFFLOAD_STAGES = ("tf_col", "tf_row", "tf_icl")
 
 
+def _is_torch_oom(exc):
+    """Return True when ``exc`` reports a torch out-of-memory failure.
+
+    A failure matches when the exception, or any exception in its chain
+    (``__cause__`` and ``__context__``), is an instance of a torch
+    out-of-memory exception type or carries ``"out of memory"`` in its
+    lowercased text. Older torch releases raise a plain ``RuntimeError`` with
+    that text, and TabICL raises a ``RuntimeError`` with its guidance text and
+    the original torch failure as the cause, so the whole chain is walked.
+    """
+    oom_types = tuple(
+        oom_type
+        for oom_type in (
+            getattr(torch, "OutOfMemoryError", None),
+            getattr(getattr(torch, "cuda", None), "OutOfMemoryError", None),
+        )
+        if oom_type is not None
+    )
+    seen = set()
+    stack = [exc]
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if oom_types and isinstance(current, oom_types):
+            return True
+        if "out of memory" in str(current).lower():
+            return True
+        stack.append(current.__cause__)
+        stack.append(current.__context__)
+    return False
+
+
 class BaseTabICLSolver(BaseSolver):
     """Common TabICL solver logic; subclass to pin an estimator + task.
 
@@ -150,6 +190,10 @@ class BaseTabICLSolver(BaseSolver):
     parameters = {
         "n_estimators": [1, 2, 4, 8],
         "batch_size": [_DEFAULT_BATCH_SIZE],  # default; extend to sweep later
+        # The library default. Each auto-batching stage sizes its batches from
+        # this budget; the parameter stays in the grid so the solved cell
+        # records it.
+        "memory_budget_mb": [1024],
         "kv_cache": [False, "repr", True],
         # The library default, i.e. no offloading. The parameter stays in the
         # grid so the solved cell records the policy it asked for, next to the
@@ -268,6 +312,7 @@ class BaseTabICLSolver(BaseSolver):
         return self.estimator_cls(
             n_estimators=self.n_estimators,
             batch_size=self.batch_size,
+            memory_budget_mb=self.memory_budget_mb,
             kv_cache=self.kv_cache,
             offload_mode=offload_mode,
             disk_offload_dir=disk_offload_dir,
@@ -555,7 +600,11 @@ class BaseTabICLSolver(BaseSolver):
 
         try:
             attempt = self._run_attempt(self.offload_mode)
-        except torch.OutOfMemoryError:
+        except RuntimeError as exc:
+            # A RuntimeError that is not an out-of-memory failure propagates
+            # unchanged.
+            if not _is_torch_oom(exc):
+                raise
             # Exactly one retry, and only for an OOM on an accelerator: a CPU
             # run has no fallback, and a policy already asking for CPU
             # offloading would repeat an attempt that cannot succeed. A second
