@@ -194,6 +194,10 @@ class BaseTabICLSolver(BaseSolver):
         # this budget; the parameter stays in the grid so the solved cell
         # records it.
         "memory_budget_mb": [1024],
+        # The library default. "low" trades extra compute time for a lower
+        # peak memory on large tables; the parameter stays in the grid so the
+        # solved cell records which profile it ran.
+        "memory_profile": ["normal"],
         "kv_cache": [False, "repr", True],
         # The library default, i.e. no offloading. The parameter stays in the
         # grid so the solved cell records the policy it asked for, next to the
@@ -313,6 +317,7 @@ class BaseTabICLSolver(BaseSolver):
             n_estimators=self.n_estimators,
             batch_size=self.batch_size,
             memory_budget_mb=self.memory_budget_mb,
+            memory_profile=self.memory_profile,
             kv_cache=self.kv_cache,
             offload_mode=offload_mode,
             disk_offload_dir=disk_offload_dir,

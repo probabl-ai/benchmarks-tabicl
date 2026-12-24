@@ -202,13 +202,13 @@ echo " 1. GPU scaling — rows / columns / test-size, auto-batching on"
 echo "    rows:    n_train=${GPU_ROWS_TRAIN}, n_features=100, n_test=2000"
 echo "    columns: n_features=${GPU_COLS_FEATURES}, n_train=1000, n_test=1000"
 echo "    test:    n_test=${GPU_TEST_SAMPLES}, n_train=4000, n_features=100"
-echo "    kv_cache=${KV_MODES}, n_estimators=${N_EST}, reps=${N_REPEAT}"
+echo "    memory_profile=['normal','low'], kv_cache=${KV_MODES}, n_estimators=${N_EST}, reps=${N_REPEAT}"
 echo "=============================================================="
 benchopt run . \
   -d "Simulated[n_train_samples=${GPU_ROWS_TRAIN},n_features=100,n_test_samples=2000,${DATASET_FIXED}]" \
   -d "Simulated[n_train_samples=1000,n_features=${GPU_COLS_FEATURES},n_test_samples=1000,${DATASET_FIXED}]" \
   -d "Simulated[n_train_samples=4000,n_features=100,n_test_samples=${GPU_TEST_SAMPLES},${DATASET_FIXED}]" \
-  -s "TabICL-Classifier[n_estimators=${N_EST},kv_cache=${KV_MODES},offload_mode=None,device=cuda]" \
+  -s "TabICL-Classifier[n_estimators=${N_EST},kv_cache=${KV_MODES},memory_profile=['normal','low'],offload_mode=None,device=cuda]" \
   -o "TabICL inference[objective_label='compute time: rows/cols/test scaling, cuda, auto-batching, kv off/repr/on']" \
   -r "${N_REPEAT}" --no-plot \
   --output compute_time_gpu_scaling
