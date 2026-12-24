@@ -204,6 +204,7 @@ def _row(**overrides):
         "p_solver_n_jobs": -1,
         "p_solver_device": "cuda",
         "p_solver_use_amp": False,
+        "p_solver_memory_profile": "normal",
         "objective_gpu_name": "Fake GPU",
         "platform": "Linux",
         "platform-architecture": "x86_64",

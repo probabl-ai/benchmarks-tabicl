@@ -91,8 +91,8 @@ def _make(monkeypatch, behaviors, clock_values, device="cuda", offload_mode=None
     for name, value in dict(
         estimator_cls=FakeEstimator, task="regression", needs_proba=False,
         device=device, offload_mode=offload_mode, n_estimators=1,
-        batch_size=8, memory_budget_mb=1024, kv_cache=False, n_jobs=None,
-        use_amp=False,
+        batch_size=8, memory_budget_mb=1024, memory_profile="normal",
+        kv_cache=False, n_jobs=None, use_amp=False,
     ).items():
         setattr(solver, name, value)
     solver.set_objective(

@@ -221,6 +221,7 @@ final = (
   | `n_estimators` | `1, 2, 4, 8` | ensemble size |
   | `batch_size` | TabICL's default (`8`) | one value; extend to sweep |
   | `memory_budget_mb` | `1024` | memory budget, in MB, that TabICL's auto-batching sizes its batches from; the library default |
+  | `memory_profile` | `normal` | TabICL's memory profile: `normal` processes all rows in a single pass, `low` lowers peak memory on large tables at the cost of roughly 50% more compute time; the library default |
   | `kv_cache` | `False, 'repr', True` | cache built during `fit` (`'repr'` caches row representations) |
   | `offload_mode` | `None` | requested policy: `None`, `gpu`, `cpu`, `cpu-nopin` or `disk`; the grid runs `None` (no offloading). `disk` uses the objective's `scratch_dir`. The policy that actually ran is recorded in the `Offload mode` column, the placement TabICL resolved in the `Offload fit …` / `Offload predict …` columns (see below) |
   | `n_jobs` | `None` | leaves PyTorch's thread count alone, which is the physical-core count; `-1` would use every logical core |

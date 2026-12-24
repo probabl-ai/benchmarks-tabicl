@@ -84,6 +84,8 @@ OFFLOAD_PREDICT_TF_ICL = "Offload predict tf_icl"
 NB_JOBS = "Nb jobs"
 DEVICE = "Device"
 USE_AMP = "Use AMP"
+# Kept verbatim as the solver parameter name, not a display label.
+MEMORY_PROFILE = "memory_profile"
 GPU_NAME = "GPU name"
 TORCH_VERSION = "Torch version"
 TABICL_VERSION = "TabICL version"
@@ -150,6 +152,7 @@ PARQUET_TABLE_DISPLAY_MAPPING = {
     "p_solver_n_jobs": NB_JOBS,
     "p_solver_device": DEVICE,
     "p_solver_use_amp": USE_AMP,
+    "p_solver_memory_profile": MEMORY_PROFILE,
     "objective_offload_mode": OFFLOAD_MODE,
     "objective_gpu_name": GPU_NAME,
     "objective_torch_version": TORCH_VERSION,
@@ -239,6 +242,7 @@ SOLVER_PARAM_COLUMNS = [
     BATCH_SIZE,
     NB_JOBS,
     USE_AMP,
+    MEMORY_PROFILE,
 ]
 
 # Resolved offload placement per transformer stage and phase. Like the
