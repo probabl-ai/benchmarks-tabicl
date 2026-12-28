@@ -145,6 +145,8 @@ class Objective(BaseObjective):
         predict_nb_batches_tf_col=None,
         predict_nb_batches_tf_row=None,
         predict_nb_batches_tf_icl=None,
+        fit_nb_row_batches_tf_col=None,
+        predict_nb_row_batches_tf_col=None,
     ):
         """Score a solver's predictions and attach resource metrics.
 
@@ -193,6 +195,10 @@ class Objective(BaseObjective):
             "predict_nb_batches_tf_col": predict_nb_batches_tf_col,
             "predict_nb_batches_tf_row": predict_nb_batches_tf_row,
             "predict_nb_batches_tf_icl": predict_nb_batches_tf_icl,
+            # Row-chunk batch counts of the low-profile tf_col pass. Stored
+            # by benchopt as ``objective_<key>``.
+            "fit_nb_row_batches_tf_col": fit_nb_row_batches_tf_col,
+            "predict_nb_row_batches_tf_col": predict_nb_row_batches_tf_col,
             **PACKAGE_VERSIONS,
         }
         if self.task == "classification":

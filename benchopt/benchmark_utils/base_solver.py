@@ -53,6 +53,29 @@ and emits a ``RuntimeWarning`` naming the phase. A mode token outside
 ``gpu``/``cpu``/``disk`` is recorded as logged and emits a ``RuntimeWarning``.
 A fit with ``kv_cache=False`` runs no transformer and records nothing.
 
+Under the low memory profile, the row pass runs in chunks and prints three
+lines per chunked pass: ``Batch memory budget: ... estimated batch size for
+tf_row: ...``, ``Offload request: mode=...`` and ``tf_col row batches: batch
+size <chunk>, <count> batches over <rows> rows``. A stage's slot in
+``{fit,predict}_nb_batches_{tf_col,tf_row,tf_icl}`` holds the total of its
+``Processing <stage>`` progress bar, or 1 when the stage runs unsplit; the
+``estimated batch size for <stage>:`` line only establishes that the stage ran.
+In the chunked block that bar runs over the row chunks, so
+``{fit,predict}_nb_batches_tf_row`` records the row-chunk count, and the batch
+size printed on the budget line stays a per-chunk batch size. The count in the
+middle field of the ``tf_col row batches:`` line is stored as
+``{fit,predict}_nb_row_batches_tf_col`` and reported as ``objective_<key>``.
+Each capture reads its own line. The offload parser matches ``Offload
+decision:``, which the inference manager prints, so the chunked block's
+``Offload request:`` line records no decision.
+
+A phase that prints no ``tf_col row batches:`` line keeps ``None`` in the
+row-batch column, which covers CPU runs and the normal profile. A low-profile
+predict pass served from a populated column cache skips the manager's
+``tf_col`` pass and prints no ``estimated batch size for tf_col:`` line: its
+``predict_nb_batches_tf_col`` is ``None`` and ``predict_nb_row_batches_tf_col``
+carries the row-chunk count.
+
 Out-of-memory retry
 -------------------
 ``run`` cleans the device, then runs one attempt covering both ``fit`` and
@@ -122,6 +145,13 @@ _DEFAULT_BATCH_SIZE = check_default_batch_size(tabicl.TabICLClassifier)
 # stage.
 _ESTIMATED_BATCH_SIZE_RE = re.compile(r"estimated batch size for (\w+):")
 _OFFLOAD_DECISION_RE = re.compile(r"Offload decision: mode=(\w+)")
+
+# The low memory profile's row-chunked pass prints one line per chunked pass
+# with the row-chunk size, the batch count and the row count. The middle field
+# is the row-batch count recorded in ``{phase}_nb_row_batches_tf_col``.
+_ROW_BATCHES_TF_COL_RE = re.compile(
+    r"tf_col row batches: batch size (\d+), (\d+) batches over (\d+) rows"
+)
 
 # The placements TabICL logs, as the lowercase names of its offload modes.
 _KNOWN_OFFLOAD_MODES = frozenset({"gpu", "cpu", "disk"})
@@ -407,7 +437,21 @@ class BaseTabICLSolver(BaseSolver):
         On CPU there is nothing to parse: the manager returns before the
         verbose line is printed, because auto-batching does not exist there
         (``if self.exe_device.type == "cpu": return self._run_forward(...)``).
-        Every stage that runs does so in a single pass, so the count is 1.
+        Every stage that runs does so in a single pass, so the stage count is
+        1. The row-batch count follows the log alone and stays ``None`` there.
+
+        The low memory profile's row-chunked pass prints its own count in a
+        ``tf_col row batches: batch size <chunk>, <count> batches over <rows>
+        rows`` line, recorded in ``{phase}_nb_row_batches_tf_col`` from the
+        last match in the phase log. A low-profile predict pass served from a
+        populated column cache skips the manager's ``tf_col`` pass and prints
+        no ``estimated batch size for tf_col:`` line; on a predict pass that
+        logs the chunked block's ``estimated batch size for tf_row:`` line the
+        absent manager line leaves ``predict_nb_batches_tf_col`` ``None``, and
+        the row-batch column carries the count. Any other absent stage line
+        raises ``RuntimeError``; the ``tf_icl`` line of a hierarchical predict
+        pass is the one other line allowed to be absent, and leaves its slot
+        ``None`` as well.
         """
         # With kv_cache=False, fit runs no transformer at all: nothing to parse,
         # every fit count stays None.
@@ -433,11 +477,30 @@ class BaseTabICLSolver(BaseSolver):
                 # Leave the observation unset rather than invent a count.
                 if stage == "tf_icl" and phase == "predict":
                     continue
+                # A cached low-profile predict pass skips the manager's
+                # tf_col pass, so no tf_col line is printed; the row-chunked
+                # block's tf_row line and the row-batch line below carry the
+                # counts instead.
+                if (
+                    phase == "predict"
+                    and stage == "tf_col"
+                    and self.memory_profile == "low"
+                    and "estimated batch size for tf_row:" in output
+                ):
+                    continue
                 raise RuntimeError(
                     f"No batching log for {stage} during {phase}; cannot record {key}."
                 )
             totals = re.findall(rf"Processing {stage}:.*?(\d+)/(\d+) \[", output)
             self.observations[key] = int(totals[-1][1]) if totals else 1
+        # The row-chunked low-profile pass reports its own count; the key
+        # stays None when the line is absent, as on CPU and for the normal
+        # profile.
+        row_batch_matches = _ROW_BATCHES_TF_COL_RE.findall(output)
+        if row_batch_matches:
+            self.observations[f"{phase}_nb_row_batches_tf_col"] = int(
+                row_batch_matches[-1][1]
+            )
 
     def _record_offload(self, phase, output):
         """Record the offload placement TabICL resolved for each stage of a phase.
@@ -541,12 +604,20 @@ class BaseTabICLSolver(BaseSolver):
 
         # Batches processed and resolved offload placement, per transformer
         # stage and phase. Stages that log nothing keep their None default;
-        # both sets are filled from the captured logs below.
+        # both sets are filled from the captured logs below. The row-chunk
+        # count of the low-profile tf_col pass has its own keys because its
+        # line carries another quantity from the per-stage batch counts.
         self.observations = {
-            f"{phase}_{kind}_{stage}": None
-            for phase in ("fit", "predict")
-            for kind in ("nb_batches", "offload")
-            for stage in _OFFLOAD_STAGES
+            **{
+                f"{phase}_{kind}_{stage}": None
+                for phase in ("fit", "predict")
+                for kind in ("nb_batches", "offload")
+                for stage in _OFFLOAD_STAGES
+            },
+            **{
+                f"{phase}_nb_row_batches_tf_col": None
+                for phase in ("fit", "predict")
+            },
         }
 
         # Fit window: tracker covers the fit (incl. kv_cache build) only. The
