@@ -128,7 +128,8 @@ from benchopt import BaseSolver
 
 from benchmark_utils.defaults import (
     DEVICE_GRID,
-    check_default_batch_size,
+    check_estimator_default,
+    check_grid_contains_estimator_default,
     is_device_available,
 )
 from benchmark_utils.memory_tracking import (
@@ -137,8 +138,44 @@ from benchmark_utils.memory_tracking import (
     get_gpu_info,
 )
 
-# Verified once at import; the same default applies to both estimators.
-_DEFAULT_BATCH_SIZE = check_default_batch_size(tabicl.TabICLClassifier)
+# TabICL's default batch size. The grid literal is verified at import against
+# both estimator signatures by ``_verify_grid_defaults``.
+_DEFAULT_BATCH_SIZE = 8
+
+# Grid entries whose value is the estimator default itself. Each grid holds
+# that single value, and the guard checks it against both estimator classes.
+_GRID_EQUALS_DEFAULT = (
+    "batch_size",
+    "memory_budget_mb",
+    "memory_profile",
+    "offload_mode",
+    "use_amp",
+    "n_jobs",
+)
+
+# Grid entries that sweep several values, one of which must be the estimator
+# default.
+_GRID_CONTAINS_DEFAULT = ("n_estimators",)
+
+
+def _verify_grid_defaults(parameters):
+    """Check every default-mirroring grid entry against both estimators.
+
+    ``parameters`` is ``BaseTabICLSolver.parameters``. For each parameter in
+    ``_GRID_EQUALS_DEFAULT`` the grid's single value must equal the default of
+    both ``TabICLClassifier`` and ``TabICLRegressor``; for each parameter in
+    ``_GRID_CONTAINS_DEFAULT`` the swept grid must contain that default. A
+    drift raises ``RuntimeError`` at import time.
+    """
+    for estimator_cls in (tabicl.TabICLClassifier, tabicl.TabICLRegressor):
+        for param_name in _GRID_EQUALS_DEFAULT:
+            (value,) = parameters[param_name]
+            check_estimator_default(estimator_cls, param_name, value)
+        for param_name in _GRID_CONTAINS_DEFAULT:
+            check_grid_contains_estimator_default(
+                estimator_cls, param_name, parameters[param_name]
+            )
+
 
 # ``InferenceManager`` prints a stage's batch-size estimate directly above the
 # offload decision it resolves, which is how each decision is attributed to a
@@ -219,7 +256,9 @@ class BaseTabICLSolver(BaseSolver):
     # Grid of TabICL inference knobs that affect walltime / memory.
     parameters = {
         "n_estimators": [1, 2, 4, 8],
-        "batch_size": [_DEFAULT_BATCH_SIZE],  # default; extend to sweep later
+        # The library default. The 1-vs-default sweep lives in run.sh's solver
+        # strings; the grid keeps the default alone.
+        "batch_size": [_DEFAULT_BATCH_SIZE],
         # The library default. Each auto-batching stage sizes its batches from
         # this budget; the parameter stays in the grid so the solved cell
         # records it.
@@ -778,3 +817,8 @@ class BaseTabICLSolver(BaseSolver):
             offload_mode=self.offload_mode_used,
             **self.observations,
         )
+
+
+# Verified once at import: every grid entry that mirrors a TabICL estimator
+# default is checked against both estimator signatures.
+_verify_grid_defaults(BaseTabICLSolver.parameters)

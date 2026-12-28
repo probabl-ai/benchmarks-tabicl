@@ -2,12 +2,12 @@
 # run.sh — compute-time case study for the TabICL gallery.
 #
 # Goal: give readers an order of magnitude for the walltime they can expect in
-# typical conditions. The estimator runs untouched: n_estimators=8 (the
-# library default), offload_mode=None (no offloading, also the library
-# default), use_amp='auto', n_jobs=None (PyTorch's default thread count, i.e.
-# the physical cores), and the default auto-batching left ON. Only compute time
-# is studied here; VRAM peaks are not (they are an artefact of the batching
-# policy, which makes them brittle to interpret).
+# typical conditions. The estimator runs at its library defaults: n_estimators=8,
+# offload_mode=None (no offloading), use_amp='auto', n_jobs=None (PyTorch's
+# default thread count, i.e. the physical cores), and auto-batching left ON.
+# The GPU-scaling and small-workload slices also sweep batch_size over {1, the
+# library default}. Only compute time is studied here; VRAM peaks are not (they
+# are an artefact of the batching policy, which makes them brittle to interpret).
 #
 # Two runs. The core set produces the case-study figures; the extended set is
 # the public database.
@@ -16,7 +16,8 @@
 #   --------------
 #   1. GPU scaling   rows / columns / test size, 10-class classification
 #   2. CPU scaling   rows / columns / test size, plus one GPU-matched point
-#   3. small loads   rows / features / test, both devices, ~0.4-5.5 s band
+#   3. small loads   rows / features / test, both devices, batch_size 1 vs
+#                    default, ~0.4-5.5 s band
 #
 #   EXTENDED (--full)
 #   -----------------
@@ -54,6 +55,9 @@
 #   0.1 s is not reachable on CPU; the grids span the band that is. The cache
 #   is on there, which moves the work into fit and leaves predict short, so
 #   the fit/predict split is the informative part; one mode keeps it readable.
+#   The batch_size 1-vs-default sweep crosses with both devices; CPU has no
+#   auto-batching (single pass), so its batch_size=1 and batch_size=default
+#   arms are expected to land close together.
 #
 # Usage
 # -----
@@ -118,6 +122,11 @@ KV_MODES="[False,repr,True]"
 KV_MODES_NOCACHE="[False,True]"
 N_REPEAT=3
 DATASET_FIXED="task=classification,n_classes=10"
+
+# TabICL's default batch size, read from the estimator signature so the sweep
+# always includes the true library default; the import-time guard in
+# benchmark_utils/defaults.py fails loudly if it ever drifts.
+BATCH_DEFAULT="$(python -c 'import inspect, tabicl; print(inspect.signature(tabicl.TabICLClassifier.__init__).parameters["batch_size"].default)')"
 
 # --- core: GPU slices -------------------------------------------------------
 # Five log-spaced points per axis.
@@ -198,18 +207,18 @@ EST_N_FEATURES=100
 # ============================================================================
 
 echo "=============================================================="
-echo " 1. GPU scaling — rows / columns / test-size, auto-batching on"
+echo " 1. GPU scaling — rows / columns / test-size, auto-batching on, batch_size 1 vs default"
 echo "    rows:    n_train=${GPU_ROWS_TRAIN}, n_features=100, n_test=2000"
 echo "    columns: n_features=${GPU_COLS_FEATURES}, n_train=1000, n_test=1000"
 echo "    test:    n_test=${GPU_TEST_SAMPLES}, n_train=4000, n_features=100"
-echo "    memory_profile=['normal','low'], kv_cache=${KV_MODES}, n_estimators=${N_EST}, reps=${N_REPEAT}"
+echo "    memory_profile=['normal','low'], batch_size=[1,${BATCH_DEFAULT}], kv_cache=${KV_MODES}, n_estimators=${N_EST}, reps=${N_REPEAT}"
 echo "=============================================================="
 benchopt run . \
   -d "Simulated[n_train_samples=${GPU_ROWS_TRAIN},n_features=100,n_test_samples=2000,${DATASET_FIXED}]" \
   -d "Simulated[n_train_samples=1000,n_features=${GPU_COLS_FEATURES},n_test_samples=1000,${DATASET_FIXED}]" \
   -d "Simulated[n_train_samples=4000,n_features=100,n_test_samples=${GPU_TEST_SAMPLES},${DATASET_FIXED}]" \
-  -s "TabICL-Classifier[n_estimators=${N_EST},kv_cache=${KV_MODES},memory_profile=['normal','low'],offload_mode=None,device=cuda]" \
-  -o "TabICL inference[objective_label='compute time: rows/cols/test scaling, cuda, auto-batching, kv off/repr/on']" \
+  -s "TabICL-Classifier[n_estimators=${N_EST},kv_cache=${KV_MODES},batch_size=[1,${BATCH_DEFAULT}],memory_profile=['normal','low'],offload_mode=None,device=cuda]" \
+  -o "TabICL inference[objective_label='compute time: rows/cols/test scaling, cuda, auto-batching, batch_size 1 vs default, kv off/repr/on']" \
   -r "${N_REPEAT}" --no-plot \
   --output compute_time_gpu_scaling
 
@@ -234,18 +243,18 @@ benchopt run . \
 
 echo
 echo "=============================================================="
-echo " 3. Small workloads — rows / features / test, CPU and GPU, fast regime"
+echo " 3. Small workloads — rows / features / test, CPU and GPU, fast regime, batch_size 1 vs default"
 echo "    rows:     n_train=${SMALL_ROWS_TRAIN}, n_features=${SMALL_N_FEATURES}, n_test=${SMALL_N_TEST}"
 echo "    features: n_features=${SMALL_FEATURES}, n_train=${SMALL_N_TRAIN}, n_test=${SMALL_N_TEST}"
 echo "    test:     n_test=${SMALL_TEST_SAMPLES}, n_train=${SMALL_N_TRAIN}, n_features=${SMALL_N_FEATURES}"
-echo "    same datasets on both devices; kv_cache=True, n_estimators=${N_EST}, reps=${N_REPEAT}"
+echo "    same datasets on both devices; kv_cache=True, batch_size=[1,${BATCH_DEFAULT}], n_estimators=${N_EST}, reps=${N_REPEAT}"
 echo "=============================================================="
 benchopt run . \
   -d "Simulated[n_train_samples=${SMALL_ROWS_TRAIN},n_features=${SMALL_N_FEATURES},n_test_samples=${SMALL_N_TEST},${DATASET_FIXED}]" \
   -d "Simulated[n_train_samples=${SMALL_N_TRAIN},n_features=${SMALL_FEATURES},n_test_samples=${SMALL_N_TEST},${DATASET_FIXED}]" \
   -d "Simulated[n_train_samples=${SMALL_N_TRAIN},n_features=${SMALL_N_FEATURES},n_test_samples=${SMALL_TEST_SAMPLES},${DATASET_FIXED}]" \
-  -s "TabICL-Classifier[n_estimators=${N_EST},kv_cache=True,offload_mode=None,device=[cpu,cuda]]" \
-  -o "TabICL inference[objective_label='compute time: small workloads, rows/features/test, cpu+cuda, kv cache on']" \
+  -s "TabICL-Classifier[n_estimators=${N_EST},kv_cache=True,batch_size=[1,${BATCH_DEFAULT}],offload_mode=None,device=[cpu,cuda]]" \
+  -o "TabICL inference[objective_label='compute time: small workloads, rows/features/test, cpu+cuda, kv cache on, batch_size 1 vs default']" \
   -r "${N_REPEAT}" --no-plot \
   --output compute_time_small_workloads
 
