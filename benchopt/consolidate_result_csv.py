@@ -59,6 +59,10 @@ FIT_NB_BATCHES_TF_ICL = "Nb batches fit tf_icl"
 PREDICT_NB_BATCHES_TF_COL = "Nb batches predict tf_col"
 PREDICT_NB_BATCHES_TF_ROW = "Nb batches predict tf_row"
 PREDICT_NB_BATCHES_TF_ICL = "Nb batches predict tf_icl"
+# Row-chunk batch counts of the low-profile tf_col pass, read from the
+# ``tf_col row batches:`` line (see ``benchmark_utils/base_solver.py``).
+FIT_NB_ROW_BATCHES_TF_COL = "Nb row batches fit tf_col"
+PREDICT_NB_ROW_BATCHES_TF_COL = "Nb row batches predict tf_col"
 ACCURACY = "Accuracy"
 LOG_LOSS = "Log loss"
 RMSE = "RMSE"
@@ -84,6 +88,8 @@ OFFLOAD_PREDICT_TF_ICL = "Offload predict tf_icl"
 NB_JOBS = "Nb jobs"
 DEVICE = "Device"
 USE_AMP = "Use AMP"
+# Kept verbatim as the solver parameter name, not a display label.
+MEMORY_PROFILE = "memory_profile"
 GPU_NAME = "GPU name"
 TORCH_VERSION = "Torch version"
 TABICL_VERSION = "TabICL version"
@@ -134,6 +140,8 @@ PARQUET_TABLE_DISPLAY_MAPPING = {
     "objective_predict_nb_batches_tf_col": PREDICT_NB_BATCHES_TF_COL,
     "objective_predict_nb_batches_tf_row": PREDICT_NB_BATCHES_TF_ROW,
     "objective_predict_nb_batches_tf_icl": PREDICT_NB_BATCHES_TF_ICL,
+    "objective_fit_nb_row_batches_tf_col": FIT_NB_ROW_BATCHES_TF_COL,
+    "objective_predict_nb_row_batches_tf_col": PREDICT_NB_ROW_BATCHES_TF_COL,
     "objective_accuracy": ACCURACY,
     "objective_log_loss": LOG_LOSS,
     "objective_rmse": RMSE,
@@ -150,6 +158,7 @@ PARQUET_TABLE_DISPLAY_MAPPING = {
     "p_solver_n_jobs": NB_JOBS,
     "p_solver_device": DEVICE,
     "p_solver_use_amp": USE_AMP,
+    "p_solver_memory_profile": MEMORY_PROFILE,
     "objective_offload_mode": OFFLOAD_MODE,
     "objective_gpu_name": GPU_NAME,
     "objective_torch_version": TORCH_VERSION,
@@ -239,6 +248,7 @@ SOLVER_PARAM_COLUMNS = [
     BATCH_SIZE,
     NB_JOBS,
     USE_AMP,
+    MEMORY_PROFILE,
 ]
 
 # Resolved offload placement per transformer stage and phase. Like the
@@ -296,6 +306,8 @@ TABLE_DISPLAY_ORDER = (
         PREDICT_NB_BATCHES_TF_COL,
         PREDICT_NB_BATCHES_TF_ROW,
         PREDICT_NB_BATCHES_TF_ICL,
+        FIT_NB_ROW_BATCHES_TF_COL,
+        PREDICT_NB_ROW_BATCHES_TF_COL,
     ]
     + PROVENANCE_COLUMNS
     + SANITY_METRIC_COLUMNS
