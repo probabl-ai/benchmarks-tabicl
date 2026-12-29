@@ -18,12 +18,16 @@ The harness ships no benchmark command line: its entry points are the Python API
 | --- | --- |
 | `run.py` | the runner: one protocol pass, then the scored leaderboard of that run |
 | `models.py` | `TabICLv2Bench`, the harness's `TabICLv2Model` under a name of this folder's own |
+| `environments/tabicl.txt` | the pinned `tabicl` ref the runs install |
 | `outputs/` | the results cache and the leaderboard of each run, created on first use, git-ignored |
 
 `TabICLv2Bench` subclasses the harness's `TabICLv2Model` and sets its `ag_key` and
-`ag_name`; the model definition, the default checkpoints and the frozen default
-configuration come from the harness. The folder's own name keeps the run a leaderboard row
-of its own, beside the published `TabICLv2` entry.
+`ag_name`; the model definition and the default checkpoints come from the harness. The
+entry sets the low-memory configuration, `LOW_MEMORY_CONFIG` in `models.py`:
+`batch_size=1`, `memory_profile="low"` and `memory_budget_mb=2048`. The three parameters
+travel in the experiment config, so every built experiment records them in its
+`model_hyperparameters`. The folder's own name keeps the run a leaderboard row of its own,
+beside the published `TabICLv2` entry.
 
 ## Setup
 
@@ -38,6 +42,17 @@ pip install "/path/to/tabarena/packages/tabarena[tabicl,plot]"
 
 `tabicl` is the library this folder measures, and `plot` draws the figures a run writes beside
 its leaderboard.
+
+The extras install `tabicl` from PyPI. Install the pinned fork ref on top of them:
+
+```bash
+pip install -r environments/tabicl.txt
+```
+
+`environments/tabicl.txt` pins `tabicl` to commit
+`fa2425a4deec99447cfbfca7a32130f1d8473d81` of the `AnneBeyer/tabicl` fork, branch
+`inference-row-chunking`, which carries the row-chunking inference path the `low` profile
+drives.
 
 Before it starts, `run.py` prints the `python` and the versions of `tabarena`, `tabicl` and
 `torch` it finds, so the builds behind a run's numbers travel with its output.
@@ -54,7 +69,7 @@ python run.py --dataset GiveMeSomeCredit       # one dataset of the lite subset
 python run.py --subset full --dataset GiveMeSomeCredit
 ```
 
-A pass builds one experiment from `TabICLv2Bench` at the frozen default configuration, with no
+A pass builds one experiment from `TabICLv2Bench` at the low-memory configuration, with no
 hyperparameter search, and runs the harness's bagged protocol on every task of the chosen
 scope: 51 tasks for `lite`, 816 for `full`. It then scores the run against the published
 entries and prints this run's row beside the published `TabICLv2` row, followed by the seconds
@@ -109,6 +124,10 @@ From that shape, a full lite pass is **2 to 6 GPU-hours on an H200-class card**,
 largest datasets dominating. The figure is an estimate reasoned from the workload. A 24 GB
 card sits at the top of the range or above it, since TabICL's automatic offload changes how
 much of the work runs on the GPU.
+
+The low-memory configuration trades roughly 50% more compute time on the largest tables for
+lower peak memory, as the library documents; the elapsed seconds a run prints carry that
+cost.
 
 The full suite is 816 tasks, several GPU-days per entry, and out of reach for a numbers refresh.
 

@@ -158,7 +158,10 @@ def main(argv: list[str] | None = None) -> int:
     run_dir = OUTPUTS / run_name
     run_dir.mkdir(parents=True, exist_ok=True)
     started = print_build()
-    print(f"scope {run_name}: subset {args.subset}, TabICLv2 defaults, no HPO")
+    print(
+        f"scope {run_name}: subset {args.subset}, "
+        "TabICLv2 low-memory configuration, no HPO",
+    )
 
     experiments = TabArenaV0pt1ExperimentBundle(
         models=[(config_generator(), 0)],
